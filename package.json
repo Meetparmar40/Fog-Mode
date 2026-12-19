@@ -1,0 +1,33 @@
+{
+  "name": "fog-mode",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12 <25",
+    "npm": ">=11"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc --noEmit --watch",
+    "lint": "eslint eslint.config.js \"{contracts,src,tests,tools}/**/*.{ts,tsx,js,mjs}\"",
+    "format": "eslint eslint.config.js \"{contracts,src,tests,tools}/**/*.{ts,tsx,js,mjs}\" --fix",
+    "format:check": "eslint eslint.config.js \"{contracts,src,tests,tools}/**/*.{ts,tsx,js,mjs}\" --max-warnings=0 && node tools/whitespace.mjs",
+    "test": "node --test --test-isolation=none \"tests/**/*.test.ts\"",
+    "check": "npm run build && npm run format:check && npm test"
+  },
+  "dependencies": {
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "24.2.0",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.2",
+    "@typescript-eslint/parser": "8.42.0",
+    "eslint": "9.35.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.1"
+  }
+}
