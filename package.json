@@ -10,6 +10,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "dev": "tsc --noEmit --watch",
+    "web": "vite --config src/web/vite.config.ts",
+    "web:build": "vite build --config src/web/vite.config.ts",
+    "demo": "node tests/web/demo.ts",
+    "test:ui": "node --test tests/web/ui.ts",
     "lint": "eslint eslint.config.js \"{contracts,src,tests,tools}/**/*.{ts,tsx,js,mjs}\"",
     "format": "eslint eslint.config.js \"{contracts,src,tests,tools}/**/*.{ts,tsx,js,mjs}\" --fix",
     "format:check": "eslint eslint.config.js \"{contracts,src,tests,tools}/**/*.{ts,tsx,js,mjs}\" --max-warnings=0 && node tools/whitespace.mjs",

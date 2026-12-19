@@ -2,6 +2,19 @@
 
 Mobile-first responsive web, English, one active watch on this device. People on a moving train should see the next decision before route detail. F1–F9 link to 01. Use the typed HTTP operations in 03. No derived risk, sorting or local polling of providers.
 
+## Delivered first version
+
+src/web covers F2, F4, F6 and F7, with F1 as a stop list. Two screens, no tabs: enter two trains, then follow the trip. The change is drawn to scale as walk, reserve and spare time, runs past the departure line when short, and turns to fog when reports stop. All wording lives in src/web/view.ts and is tested against the real engine in tests/web.
+
+* A margin is never shown while the band is unknown. At 10:24 in the incident the engine falls back to the timetable and its margin rises from 9 to 14, which would look like good news.
+* A risk alert stands until the server sends recovered for the same change. Until then a better number reads "not settled" or "checking again".
+* The all-clear never repeats a backup, although the notice still carries one.
+* After 15 minutes without contact, or when the server marks a saved trip stale, a reassuring headline is withdrawn.
+* Live /v1/run replies mark every stop as unverified, so stop choices fall back to timetabled halts and the planner decides.
+* The demo in tests/web/replay.ts renames the fictional stations and moves the backup to 11:40, arriving 13:33. The canonical incident in 09 is unchanged.
+
+Not built: route search, probabilities, changing plans on board, quiet hours, email and three-train entry. The rest of this page remains the full design.
+
 ## Flows and layout
 
 Persistent top strip Fog Mode, DEMO / source, last checked, connection indicator. Bottom tabs Plan, Following, Inbox with unread count. Settings via Following. Separate “Enter my trains” from discovery. A route drawer can occupy desktop right column. Browser back restores search, filters, selection and focus. On replacement preserve both watch ids until the old one stops. Keep opaque watch id and last seen event locally, trip details in memory only. Restore via watch on reload. Clear id after stop with confirmation.
