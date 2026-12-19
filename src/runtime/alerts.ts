@@ -219,3 +219,62 @@ export function evaluate(meta: Meta, view: Result, alternatives: (Journey | null
   meta.lastChecked = view.now
   return events
 }
+
+// Degraded monitoring when live updates or pair listings fail.
+// Never advances lastChecked, refreshes saved timestamps, or clears risk/outage state.
+export function staleTransition(meta: Meta, nowIso: string, email: boolean, reason = 'Railway updates unavailable.') {
+  const view = meta.lastView
+  if (!view || meta.state !== 'active') return []
+  const now = Date.parse(nowIso)
+  const events: Event[] = []
+  const runs = meta.legs.map(l => view.runs.find(r => r.id === l.runId))
+  const calls = meta.legs.map((l, i) => {
+    const run = runs[i]
+    return {
+      run,
+      board: run?.calls.find(c => c.seq === l.boardSeq),
+      exit: run?.calls.find(c => c.seq === l.exitSeq),
+    }
+  })
+  const end = calls.at(-1)?.exit?.arrival
+  if (!end) return []
+  const expiry = Math.min(Date.parse(meta.createdAt) + 7 * day, Date.parse(end.scheduled) + 360 * minute)
+  const push = (subject: string, kind: Kind, severity: Severity, title: string,
+    reasons: string[], ageMin: number | null, action: string) => {
+    const h: History = meta.history[subject] ??= { occurrence: 0, sent: {} }
+    h.sent[kind] = now
+    const interrupt = allowed(meta.preferences, kind, severity, now)
+    const pending = email && interrupt && meta.preferences.email
+    const notice = Notice.parse({
+      id: [meta.id, subject, kind, ++h.occurrence].join('/'), subject,
+      generatedAt: nowIso, ageMin, title, severity, kind, interrupt, next: null, action,
+      reasons, delivery: pending ? 'pending' : email && meta.preferences.email ? 'suppressed' : 'disabled',
+    })
+    events.push({ watchId: meta.id, notice, attempts: 0, retry: pending ? now : null, version: 1, expires: now + day })
+  }
+  if (now >= expiry) {
+    meta.state = 'expired'
+    meta.expires = now + day
+    const title = 'Monitoring expired. Arrival unconfirmed.'
+    push('trip', 'ended', 'info', title, [title, reason], null, 'Monitoring ended.')
+    return events
+  }
+  for (const { run, board, exit } of calls) {
+    if (!run || !board?.departure || !exit?.arrival || exit.arrival.actual ||
+      run.status === 'cancelled' || board.kind === 'skipped' || exit.kind === 'skipped') continue
+    const relevant = run.status === 'running' || Date.parse(board.departure.effective) - now <= 30 * minute
+    if (!relevant) continue
+    const h: History = meta.history[run.id] ??= { occurrence: 0, sent: {} }
+    if (!run.reportedAt) h.missingSince ??= Date.parse(meta.lastChecked ?? meta.createdAt)
+    const stale = run.reportedAt ? age(run, now) > 15 : now - h.missingSince! >= 15 * minute
+    if (!stale || h.outage) continue
+    delete h.freshSince
+    delete h.pending
+    h.outage = true
+    const ageMin = run.reportedAt ? Math.floor(age(run, now)) : null
+    const title = 'No recent update for ' + run.id
+    push(run.id, 'stale', 'warning', title, [title, reason], ageMin,
+      'Check current journey and station displays.')
+  }
+  return events
+}

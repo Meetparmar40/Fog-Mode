@@ -44,6 +44,7 @@ export async function respond(runtime: Runtime, tick: Tick, input: HttpInput, or
     return { statusCode: 200, body: JSON.stringify(result), headers }
   } catch (error) {
     const result = failure(error, requestId)
+    if (result.body.retryAfterSec !== null) headers['retry-after'] = String(result.body.retryAfterSec)
     return { statusCode: result.status, headers, body: JSON.stringify(result.body) }
   }
 }

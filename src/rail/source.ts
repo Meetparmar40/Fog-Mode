@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import { z } from 'zod'
 import { Tick, type RailSource, type SourceOptions } from '../../contracts/index.ts'
 import { readLive, readSchedule, origin, type Permissions } from './railcore.ts'
 import { requests, type Transport } from './request.ts'
@@ -9,6 +10,23 @@ type Entry = {
   current: Evidence
   conflictAt: number | null
   warning: string | null
+  detail: string | null
+}
+
+const knownLiveErrors = new Set([
+  'Inconsistent run evidence',
+  'Live stop does not match timetable',
+  'Unexpected endpoint timing',
+  'Unverified actual',
+])
+
+function liveReason(error: unknown) {
+  if (error instanceof z.ZodError) {
+    const items = error.issues.map(i => i.path.map(p => typeof p === 'number' ? '[]' : String(p)).join('.') + ' ' + i.code)
+    return [...new Set(items)].slice(0, 6).join(', ')
+  }
+  if (error instanceof Error && knownLiveErrors.has(error.message)) return error.message
+  return 'invalid live payload'
 }
 
 function reconcile(entry: Entry, next: Evidence) {
@@ -63,13 +81,15 @@ function reconcile(entry: Entry, next: Evidence) {
   }
   entry.conflictAt = null
   entry.warning = null
+  entry.detail = null
   if (old !== report) entry.current = next
 }
 
 function visible(entry: Entry): Evidence {
-  const { current, warning, conflictAt } = entry
-  if (!warning && conflictAt === null) return current
-  const run = { ...current.run, warnings: [...current.run.warnings, warning ?? 'Evidence conflict'] }
+  const { current, warning, detail, conflictAt } = entry
+  if (!warning && !detail && conflictAt === null) return current
+  const extra = [warning ?? 'Evidence conflict', ...(detail ? ['Live response rejected: ' + detail] : [])]
+  const run = { ...current.run, warnings: [...current.run.warnings, ...extra] }
   if (conflictAt !== null) {
     // Keep confirmed actuals but withdraw the contested forecast until a newer report.
     run.reportedAt = null
@@ -83,8 +103,10 @@ function visible(entry: Entry): Evidence {
 }
 
 // Internal until the public factory has approved transport and stop-permission inputs.
-export function railCoreSource(reserve: SourceOptions['reserve'], send: Transport, permissions: Permissions): RailSource {
-  const get = requests(reserve, send)
+export function railCoreSource(
+  reserve: SourceOptions['reserve'], send: Transport, permissions: Permissions, timeoutMs = 2000,
+): RailSource {
+  const get = requests(reserve, send, Math.random, timeoutMs)
   const cache = new Map<string, Entry>()
   const lifetime = 59 * minute
   const attempts = new Map<string, number>()
@@ -96,7 +118,7 @@ export function railCoreSource(reserve: SourceOptions['reserve'], send: Transpor
     let entry = cache.get(id)
     if (!entry) {
       const schedule = readSchedule(await get(number, day, 'schedule', now), id, now, permissions)
-      entry = { schedule, current: schedule, warning: null, conflictAt: null }
+      entry = { schedule, current: schedule, warning: null, detail: null, conflictAt: null }
       cache.set(id, entry)
       // Drop idle entries as well. Injected time still enforces expiry on a thawed worker.
       const expiry = setTimeout(() => {
@@ -104,10 +126,19 @@ export function railCoreSource(reserve: SourceOptions['reserve'], send: Transpor
       }, lifetime)
       expiry.unref()
     }
+    let body: unknown
     try {
-      reconcile(entry, readLive(await get(number, day, 'live', now), entry.schedule, now))
+      body = await get(number, day, 'live', now)
     } catch {
       entry.warning = 'Live refresh unavailable'
+      entry.detail = null
+      return
+    }
+    try {
+      reconcile(entry, readLive(body, entry.schedule, now))
+    } catch (error) {
+      entry.warning = 'Live refresh unavailable'
+      entry.detail = liveReason(error)
     }
   }
 

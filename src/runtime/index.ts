@@ -4,7 +4,7 @@ import {
   api, Result, Tick, Watch, World, type Assess, type Leg, type Planner, type PlanInput,
   type Problem, type RailSource, type RequestFor,
 } from '../../contracts/index.ts'
-import { allowed, evaluate } from './alerts.ts'
+import { allowed, evaluate, staleTransition } from './alerts.ts'
 import { day, minute, type Meta, type Store } from './store.ts'
 
 export { MemoryStore } from './store.ts'
@@ -22,17 +22,21 @@ const status = {
   UNAVAILABLE: 503, INTERNAL: 500, UNAUTHORIZED: 401,
 }
 export class Fault extends Error {
-  constructor(code: Problem['code'], message: string, field: string | null = null) {
+  constructor(code: Problem['code'], message: string, field: string | null = null, retryAfterSec: number | null = null) {
     super(message)
     this.code = code
     this.field = field
+    this.retryAfterSec = retryAfterSec
   }
   code: Problem['code']
   field: string | null
+  retryAfterSec: number | null
 }
 export function failure(error: unknown, requestId: string) {
   const e = error instanceof Fault ? error : new Fault('INTERNAL', 'Request failed')
-  const body: Problem = { code: e.code, message: e.message, field: e.field, requestId, retryAfterSec: null }
+  const body: Problem = {
+    code: e.code, message: e.message, field: e.field, requestId, retryAfterSec: e.retryAfterSec,
+  }
   return { status: status[e.code], body }
 }
 const conflict = () => new Fault('CONFLICT', 'Reload the watch and retry')
@@ -40,6 +44,21 @@ const missing = () => new Fault('MISSING', 'Record not found')
 const invalid = (field: string) => new Fault('INVALID', 'Check request fields', field)
 const ids = (legs: Leg[]) => [...new Set(legs.map(l => l.runId))]
 const date = z.iso.date()
+// Keep only endpoints of the user's selected trip and its displayed backup.
+// The full provider timetable stays in the rail source's bounded memory cache.
+function savedView(view: Result): Result {
+  if (view.source !== 'railcore') return view
+  const legs = [...view.baseline!.legs, ...view.next?.legs ?? []]
+  const runs = view.runs.filter(run => legs.some(l => l.runId === run.id)).map(run => ({
+    ...run,
+    calls: run.calls.filter(c => legs.some(l => l.runId === run.id && [l.boardSeq, l.exitSeq].includes(c.seq))),
+  }))
+  const stations = new Set(runs.flatMap(r => r.calls.map(c => c.station)))
+  return Result.parse({
+    ...view, options: [], runs, stations: view.stations.filter(s => stations.has(s.code)),
+    version: view.now, warnings: [...view.warnings, 'Saved endpoints only. Open a run for its full timetable.'],
+  })
+}
 function checkId(id: string) {
   if (!date.safeParse(id.split('@')[1]).success) throw invalid('runId')
 }
@@ -47,14 +66,15 @@ function checkId(id: string) {
 export function createRuntime(deps: Dependencies) {
   const { store } = deps
   const wall = deps.wallClock ?? Date.now
-  async function load(tick: Tick, refresh: string[]) {
+  async function load(tick: Tick, refresh: string[], input?: PlanInput) {
     refresh.forEach(checkId)
     try {
-      const world = World.parse(await deps.source.load(tick, refresh))
+      const world = World.parse(await deps.source.load(tick, refresh, input))
       if (Date.parse(world.now) !== Date.parse(tick.now) || world.runs.some(r => r.source !== world.source))
         throw Error()
       return world
-    } catch {
+    } catch (error) {
+      if (error instanceof Fault) throw error
       throw new Fault('UNAVAILABLE', 'Railway data unavailable')
     }
   }
@@ -63,26 +83,35 @@ export function createRuntime(deps: Dependencies) {
     const result = deps.plan(world, input, deps.assess)
     if (!result.ok) throw new Fault(result.code, result.message, result.field)
     const view = Result.parse(result.result)
+    if (world.warnings.some(w => w.startsWith('Partial coverage.'))) view.truncated = true
     if (view.source !== world.source || Date.parse(view.now) !== Date.parse(world.now) ||
       view.runs.some(r => r.source !== world.source)) throw Error('Inconsistent source')
     return view
   }
 
-  function manual(w: Meta, world: World, offset = 0) {
-    const legs = w.legs.slice(offset)
-    const view = plan(world, {
-      mode: 'manual', sort: 'arrival', legs, profile: w.profile,
+  function selection(w: Meta, offset = 0) {
+    return {
+      mode: 'manual' as const, sort: 'arrival' as const, legs: w.legs.slice(offset), profile: w.profile,
       classCode: w.classCode, quota: w.quota,
-    })
-    if (world.source !== 'synthetic' || !view.baseline || view.baseline.changes.length !== legs.length - 1 ||
+    }
+  }
+
+  function manual(w: Meta, world: World, offset = 0) {
+    const input = selection(w, offset)
+    const legs = input.legs
+    const view = plan(world, input)
+    if (!view.baseline || view.baseline.changes.length !== legs.length - 1 ||
       JSON.stringify(view.baseline.legs) !== JSON.stringify(legs)) throw Error('Invalid watch snapshot')
     return view
   }
 
   function transition(w: Meta, world: World, view: Result) {
-    w.lastView = view
+    delete w.reassess
+    w.lastView = savedView(view)
     const alternatives = [view.next]
-    if (w.legs.length === 3) alternatives.push(manual(w, world, 1).next)
+    if (w.legs.length === 3) {
+      try { alternatives.push(manual(w, world, 1).next) } catch { alternatives.push(null) }
+    }
     return evaluate(w, view, alternatives, !!deps.publish)
   }
 
@@ -94,6 +123,14 @@ export function createRuntime(deps: Dependencies) {
 
   async function read(w: Meta, tick: Tick, snapshot?: Result) {
     let view = snapshot
+    if (!view && w.lastView?.source === 'railcore') {
+      // Reads must never bill the provider. Use the saved journey record even on a cold start.
+      view = structuredClone(w.lastView)
+      if (Date.parse(tick.now) - Date.parse(view.now) > 15 * minute)
+        view.warnings.push('Stale saved journey. Last checked ' + view.now)
+      else view.warnings.push('Saved journey as of ' + view.now)
+      if (w.reassess) view.warnings.push('Profile updated. Reassessment pending on next monitoring check.')
+    }
     if (!view) {
       try {
         view = manual(w, await load(tick, []))
@@ -101,6 +138,7 @@ export function createRuntime(deps: Dependencies) {
         if (!w.lastView || !(e instanceof Fault)) throw e
         view = structuredClone(w.lastView)
         view.warnings.push('Updates unavailable. Showing the last monitored snapshot from ' + view.now)
+        if (w.reassess) view.warnings.push('Profile updated. Reassessment pending on next monitoring check.')
       }
     }
     const inbox = (await store.inbox(w.id, Date.parse(tick.now))).map(e => e.notice)
@@ -133,8 +171,10 @@ export function createRuntime(deps: Dependencies) {
         w.state = 'stopped'
         w.expires = now + day
       } else {
-        if (JSON.stringify(w.profile) !== JSON.stringify(input.profile))
+        if (JSON.stringify(w.profile) !== JSON.stringify(input.profile)) {
           for (const h of Object.values(w.history)) delete h.pending
+          w.reassess = true
+        }
         w.profile = input.profile
         w.preferences = input.preferences
         w.due = now
@@ -156,8 +196,7 @@ export function createRuntime(deps: Dependencies) {
       }
       return read(w, tick)
     }
-    const world = await load(tick, ids(w.legs))
-    if (world.source !== 'synthetic') throw new Fault('INFEASIBLE', 'Only simulated watches are enabled')
+    const world = await load(tick, ids(w.legs), selection(w))
     const view = manual(w, world)
     if (view.baseline!.changes.some(a => a.band === 'missed') ||
       w.legs.some(l => {
@@ -184,6 +223,15 @@ export function createRuntime(deps: Dependencies) {
     if ('q' in data) {
       const q = data.q.trim().toUpperCase()
       if (!q) throw invalid('q')
+      if (deps.source.stations) {
+        try {
+          const stations = await deps.source.stations(q)
+          return api.stations.output.parse({ source: 'railcore', stations })
+        } catch (error) {
+          if (error instanceof Fault) throw error
+          throw new Fault('UNAVAILABLE', 'Station lookup failed')
+        }
+      }
       const { stations, source } = await load(tick, [])
       const ranked = stations.map(s => {
         const names = [s.code, s.name, ...s.aliases].map(n => n.toUpperCase())
@@ -201,7 +249,7 @@ export function createRuntime(deps: Dependencies) {
       const stations = world.stations.filter(s => run.calls.some(c => c.station === s.code))
       return api.run.output.parse({ now: tick.now, run, stations })
     }
-    if ('mode' in data) return plan(await load(tick, 'legs' in data ? ids(data.legs) : []), data)
+    if ('mode' in data) return plan(await load(tick, 'legs' in data ? ids(data.legs) : [], data), data)
     if ('commandId' in data) return mutate(data, tick)
     return read(await current(data.id, Date.parse(tick.now)), tick)
   }
@@ -244,15 +292,25 @@ export function createRuntime(deps: Dependencies) {
       w.version++
       if (!await store.commit(w, [])) continue
       try {
-        const world = await load(tick, ids(w.legs))
+        const world = await load(tick, ids(w.legs), selection(w))
         const view = manual(w, world)
         const events = transition(w, world, view)
         w.lease = 0
         w.version++
         w.revision++
         if (await store.commit(w, events)) processed++
-      } catch {
+      } catch (error) {
         failed++
+        w.lease = 0
+        w.version++
+        const retryMs = error instanceof Fault && error.code === 'LIMIT'
+          ? Math.min(Math.max((error.retryAfterSec ?? 60) * 1000, minute), 5 * minute)
+          : minute
+        w.due = Math.max(now + retryMs, w.due)
+        const reason = error instanceof Fault ? error.message : 'Railway updates unavailable.'
+        const events = tick.frame === null && w.lastView?.source === 'railcore'
+          ? staleTransition(w, tick.now, !!deps.publish, reason) : []
+        await store.commit(w, events).catch(() => false)
       }
     }
     await dispatch(now)

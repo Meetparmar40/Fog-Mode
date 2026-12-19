@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { Watch } from '../../contracts/index.ts'
 import { SQLiteStore } from '../../src/runtime/sqlite.ts'
 import { createBackend } from '../../src/runtime/host.ts'
-import { doubles, frames, follow } from './scenario.ts'
+import { incident, frames, follow } from './scenario.ts'
 
 test('SQLite persists a pending warning, inbox and command across cold starts', async t => {
   const directory = 'src/runtime/.local'
@@ -17,7 +17,7 @@ test('SQLite persists a pending warning, inbox and command across cold starts', 
     storage.close()
     for (const suffix of ['', '-wal', '-shm']) if (existsSync(file + suffix)) unlinkSync(file + suffix)
   })
-  const deps = () => createBackend({ ...doubles, store: storage })
+  const deps = () => createBackend({ ...incident, store: storage })
   const first = deps()
   const initial = Watch.parse(await first.runtime.request('POST', '/v1/follow', follow, frames[0]!))
   await first.monitor(frames[1]!)
@@ -43,7 +43,7 @@ test('two hosts share one store and publish a claimed notice once', async () => 
   const store = new SQLiteStore(':memory:')
   try {
     let count = 0
-    const options = { ...doubles, store, publish: async () => { count++; return 'accepted' as const } }
+    const options = { ...incident, store, publish: async () => { count++; return 'accepted' as const } }
     const one = createBackend(options)
     const two = createBackend(options)
     const data = { ...follow, preferences: { ...follow.preferences, email: true } }

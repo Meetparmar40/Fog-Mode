@@ -21,8 +21,9 @@ export interface History {
   sent: Partial<Record<Notice['kind'], number>>
 }
 export interface Meta extends Omit<Watch, 'view' | 'inbox'> {
-  // Synthetic snapshot only. Keep stop and inbox usable during a source outage.
+  // A saved journey record keeps stop and inbox usable during a source outage.
   lastView: Watch['view'] | null
+  reassess?: boolean
   history: Record<string, History>
   due: number
   expires: number

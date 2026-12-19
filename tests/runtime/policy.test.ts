@@ -5,7 +5,7 @@ import { Watch, type Tick, type World } from '../../contracts/index.ts'
 import { allowed } from '../../src/runtime/alerts.ts'
 import { createBackend } from '../../src/runtime/host.ts'
 import { MemoryStore } from '../../src/runtime/store.ts'
-import { doubles, follow, frames, snapshot } from './scenario.ts'
+import { incident, follow, frames, snapshot } from './scenario.ts'
 
 test('quiet time spans midnight IST, respects muted kinds and severity floor', () => {
   const p = { ...follow.preferences, quietStart: 1320, quietEnd: 360 }
@@ -21,10 +21,10 @@ test('quiet time spans midnight IST, respects muted kinds and severity floor', (
 
 async function tracking(change: (world: World, t: Tick) => void) {
   const backend = createBackend({
-    ...doubles, store: new MemoryStore(),
+    ...incident, store: new MemoryStore(),
     source: {
       async load(t) {
-        const world = snapshot(t)
+        const world = await snapshot(t)
         change(world, t)
         return world
       },
@@ -78,7 +78,7 @@ test('source outage leaves inbox readable and stop usable', async () => {
 })
 
 test('HTTP adapter accepts a configured origin and follows the injected clock without a server', async () => {
-  const host = createBackend({ ...doubles, store: new MemoryStore() },
+  const host = createBackend({ ...incident, store: new MemoryStore() },
     { origins: ['https://demo.example'], clock: () => frames[0]! })
   const response = await host.http({
     method: 'GET', path: '/v1/run', query: 'runId=90001@2026-12-20',

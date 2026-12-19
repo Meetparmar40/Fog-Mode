@@ -4,11 +4,11 @@ import { randomUUID } from 'node:crypto'
 import { api, Watch, type Tick } from '../../contracts/index.ts'
 import { createRuntime, MemoryStore, type Dependencies } from '../../src/runtime/index.ts'
 import { localServer, respond } from '../../src/runtime/http.ts'
-import { doubles, follow, frames, snapshot } from '../runtime/scenario.ts'
+import { incident, follow, frames, snapshot } from '../runtime/scenario.ts'
 
 function setup(extra: Partial<Dependencies> = {}) {
   const store = new MemoryStore()
-  const runtime = createRuntime({ store, ...doubles, ...extra })
+  const runtime = createRuntime({ store, ...incident, ...extra })
   const start = async (email = false) => Watch.parse(await runtime.request('POST', '/v1/follow',
     { ...follow, preferences: { ...follow.preferences, email } }, frames[0]!))
   const read = async (id: string, i: number) =>
@@ -30,7 +30,9 @@ test('F6 F7 replay preserves warning, stale evidence, critical and delayed recov
   assert.equal(warning.next?.legs[0]?.runId, '90003@2026-12-20')
   assert.equal((await tick(1)).processed, 0)
   await tick(3)
-  assert.equal((await read(id, 3)).inbox.filter(n => n.kind === 'stale').length, 2)
+  // The scheduled outbound is still 31 minutes away, outside the stale alert window.
+  assert.deepEqual((await read(id, 3)).inbox.filter(n => n.kind === 'stale').map(n => n.subject),
+    [follow.legs[0]!.runId])
   await tick(4)
   assert.ok((await read(id, 4)).inbox.some(n => n.kind === 'risk' && n.severity === 'critical'))
   await tick(5)

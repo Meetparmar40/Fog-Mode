@@ -181,10 +181,15 @@ export type Planner = (world: World, input: PlanInput, assess: Assess) => PlanOu
 export const Tick = object({ now: instant, frame: count.nullable() })
 export type Tick = z.infer<typeof Tick>
 export interface RailSource {
-  load(tick: Tick, refreshRunIds: readonly string[]): Promise<World>
+  load(tick: Tick, refreshRunIds: readonly string[], coverage?: PlanInput): Promise<World>
+  stations?(query: string): Promise<Station[]>
 }
+export type RailTransport = (url: URL, init: RequestInit) => Promise<Response>
+export type StopPermissions = (runId: string, seq: number) => Pick<Call, 'board' | 'alight'> | undefined
 export interface SourceOptions {
   source: World['source']
   reserve: (now: string, source: World['source']) => Promise<boolean>
+  transport?: RailTransport
+  permissions?: StopPermissions
 }
 export type CreateSource = (options: SourceOptions) => RailSource

@@ -73,8 +73,8 @@ async function main() {
   const search = await get('station search', 'stations/search?q=NDLS&limit=5')
   if (search) {
     const data = search.data
-    const stations = Array.isArray(data) ? data : object(data).stations
-    console.log('Station search has no adapter. Data shape', type(data), 'stations', type(stations))
+    const stations = Array.isArray(data) ? data : object(data).results
+    console.log('Station search shape', type(data), 'results', type(stations))
     summarize(rows(stations), ['station_code', 'station_name', 'code', 'name', 'aliases'])
   }
 

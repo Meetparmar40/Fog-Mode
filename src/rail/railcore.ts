@@ -124,7 +124,9 @@ const observation = stop.extend({
   actual_arrival: instant.nullish(), actual_departure: instant.nullish(),
   eta: instant.nullish(), etd: instant.nullish(),
   timing_basis: z.enum(['predicted', 'estimated', 'reported', 'scheduled', 'cancelled']),
-  platform_number: name.nullish(), is_diverted: z.boolean().optional(),
+  platform_number: name.nullish(),
+  platform_basis: z.enum(['announced', 'expected', 'usual']).nullish(),
+  is_diverted: z.boolean().optional(),
 })
 const live = z.object({
   success: z.literal(true),
@@ -145,9 +147,13 @@ export function readLive(body: unknown, schedule: Evidence, now: string): Eviden
   const until = Date.parse(now) + minute
   const report = data.last_reported_at ?? null
   const cancelled = data.cancellation.status === 'CANCELLED'
+  const halts = base.calls.filter(c => c.kind !== 'pass')
+  const haltOnly = data.stations.length !== base.calls.length && data.stations.length === halts.length
+  const matched = data.stations.length === base.calls.length ? base.calls : haltOnly ? halts : null
+  const denseSeq = haltOnly && data.stations.every((s, idx) => s.sequence === idx + 1)
   if (data.train_number + '@' + data.journey_date !== base.id ||
     data.source_station_code !== base.calls[0]!.station || data.destination_station_code !== base.calls.at(-1)!.station ||
-    data.stations.length !== base.calls.length || (report && Date.parse(report) > until) ||
+    !matched || (report && Date.parse(report) > until) ||
     cancelled !== data.cancellation.fully_cancelled || cancelled !== (data.status === 'CANCELLED'))
     throw Error('Inconsistent run evidence')
 
@@ -155,15 +161,20 @@ export function readLive(body: unknown, schedule: Evidence, now: string): Eviden
   const uncertain = data.cancellation.status === 'PARTIALLY_CANCELLED' || data.official_notice != null
   const status = cancelled ? 'cancelled' : diverted ? 'diverted' : uncertain ? 'unknown'
     : ['RUNNING', 'AT_STATION'].includes(data.status) ? 'running'
-      : data.status === 'NOT_STARTED' ? 'scheduled' : 'unknown'
+      : ['COMPLETED', 'COMPLETE', 'ARRIVED'].includes(data.status) ? 'complete'
+        : data.status === 'NOT_STARTED' ? 'scheduled' : 'unknown'
   const warnings: string[] = []
   if (diverted || uncertain) warnings.push('Route exception requires confirmation')
   else if (status === 'unknown') warnings.push('Unknown provider status')
   const run: Run = { ...base, reportedAt: report, fetchedAt: now, status, warnings }
-  run.calls = base.calls.map((c, i) => {
+  const updates = new Map<number, Call>()
+  matched.forEach((c, i) => {
     const s = data.stations[i]!
-    const kind = i === 0 ? 'ORIGIN' : i === base.calls.length - 1 ? 'DESTINATION' : c.kind === 'pass' ? 'PASSING' : 'HALT'
-    if (s.sequence !== c.seq || s.station_code !== c.station || s.stop_type !== kind ||
+    const kind = c.seq === base.calls[0]!.seq ? 'ORIGIN'
+      : c.seq === base.calls.at(-1)!.seq ? 'DESTINATION'
+        : c.kind === 'pass' ? 'PASSING' : 'HALT'
+    const seqMatches = denseSeq ? s.sequence === i + 1 : s.sequence === c.seq
+    if (!seqMatches || s.station_code !== c.station || s.stop_type !== kind ||
       (s.scheduled_arrival ?? null) !== (c.arrival?.scheduled ?? null) ||
       (s.scheduled_departure ?? null) !== (c.departure?.scheduled ?? null))
       throw Error('Live stop does not match timetable')
@@ -180,11 +191,13 @@ export function readLive(body: unknown, schedule: Evidence, now: string): Eviden
         return { ...t, expected: forecast, basis: s.timing_basis }
       return t
     }
-    const platform = c.kind === 'pass' ? null : s.platform_number ?? null
-    return {
-      ...c, platform, platformBasis: platform ? 'expected' : 'unknown',
+    const platform = c.kind === 'pass' || s.platform_basis === 'usual' ? null : s.platform_number ?? null
+    const platformBasis = !platform ? 'unknown' : s.platform_basis === 'announced' ? 'announced' : 'expected'
+    updates.set(c.seq, {
+      ...c, platform, platformBasis,
       arrival: event(c.arrival, s.eta, s.actual_arrival), departure: event(c.departure, s.etd, s.actual_departure),
-    }
+    })
   })
+  run.calls = base.calls.map(c => updates.get(c.seq) ?? c)
   return { ...schedule, run, delay: data.delay_minutes ?? null }
 }

@@ -3,8 +3,18 @@ import { minute } from './snapshot.ts'
 
 // Runtime supplies a server-authenticated fetch and handles shared account limits.
 export type Transport = (url: URL, init: RequestInit) => Promise<Response>
+export type ProviderErrorCode = 'paused' | 'budget' | 'timeout' | 'http' | 'transport'
+export class ProviderError extends Error {
+  code: ProviderErrorCode
+  status: number | undefined
+  constructor(code: ProviderErrorCode, message: string, status?: number) {
+    super(message)
+    this.code = code
+    this.status = status
+  }
+}
 
-export function requests(reserve: SourceOptions['reserve'], send: Transport, jitter = Math.random) {
+export function requests(reserve: SourceOptions['reserve'], send: Transport, jitter = Math.random, timeoutMs = 2000) {
   let blockedUntil = 0
   let timeouts = 0
   let probing = false
@@ -12,11 +22,12 @@ export function requests(reserve: SourceOptions['reserve'], send: Transport, jit
 
   async function attempt(url: URL, now: string) {
     const ms = Date.parse(now)
-    if (ms < blockedUntil || probing) throw Error('Provider paused')
+    if (ms < blockedUntil || probing) throw new ProviderError('paused', 'Provider paused')
     const probe = timeouts >= 3
     if (probe) probing = true
     try {
-      if (!await reserve(now, 'railcore') || ms < blockedUntil) throw Error('Provider budget unavailable')
+      if (!await reserve(now, 'railcore') || ms < blockedUntil)
+        throw new ProviderError('budget', 'Provider budget unavailable')
       const controller = new AbortController()
       let timer: ReturnType<typeof setTimeout> | undefined
       async function read() {
@@ -40,8 +51,8 @@ export function requests(reserve: SourceOptions['reserve'], send: Transport, jit
         const timeout = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             controller.abort()
-            reject(Error('Provider timed out'))
-          }, 2000)
+            reject(new ProviderError('timeout', 'Provider timed out'))
+          }, timeoutMs)
         })
         const result = await Promise.race([read(), timeout])
         timeouts = 0
@@ -49,8 +60,10 @@ export function requests(reserve: SourceOptions['reserve'], send: Transport, jit
       } catch {
         if (controller.signal.aborted) {
           if (++timeouts >= 3) blockedUntil = Math.max(blockedUntil, ms + 5 * minute)
-        } else timeouts = 0
-        throw Error('Provider read failed')
+          throw new ProviderError('timeout', 'Provider read failed')
+        }
+        timeouts = 0
+        throw new ProviderError('transport', 'Provider read failed')
       } finally {
         clearTimeout(timer)
       }
@@ -68,7 +81,8 @@ export function requests(reserve: SourceOptions['reserve'], send: Transport, jit
       await pause(50 + Math.floor(jitter() * 150))
       response = await attempt(url, now)
     }
-    if (response.status !== 200) throw Error('Provider HTTP ' + response.status)
+    if (response.status !== 200)
+      throw new ProviderError('http', 'Provider HTTP ' + response.status, response.status)
     return response.body
   }
 }

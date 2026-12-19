@@ -1,65 +1,68 @@
 # Local watch backend
 
-## Implementation status and cleanup checklist
+## Current status
 
-This checkpoint covers the local backend for F6, F7 and F9. The runtime accepts all six v1 operations, validates requests and delegates journey calculations to the rail and planner interfaces. It saves watches, preferences and inbox history, checks revisions, deduplicates commands, evaluates alert transitions and retries transient delivery failures. SQLite preserves state across restarts. Monitoring resumes when the process starts again.
+The runtime in `src/runtime` integrates the real railway adapter (`src/rail`), planner (`src/planner`), alert engine, SQLite/memory watch store, and loopback HTTP server across all six v1 operations. It keeps no runtime synthetic fallback and never commits raw provider timetables to watch storage.
 
-The standalone replay demonstrates a warning, stale reports, a critical connection risk, a suggested backup and recovery. It uses scripted predictions. Live data, route discovery and delivery to a real device have not been verified.
+The runtime and integration test suites run offline using injected doubles or stubbed HTTP transports. Live RailCore checks are opt-in and budget-gated via `src/runtime/provider.ts`. Do not run live requests without explicit approval and remaining provider budget.
 
-|Temporary piece|When and how to replace it|
-|---|---|
-|[Scripted responses](../../tests/runtime/scenario.ts) and [manual replay](../../tests/integration/replay.ts)|Once the rail and planner modules export their public functions, use [local.ts](local.ts) for integrated runs. Keep these fixtures in tests for regression checks. Exclude them from deployment.|
-|Synthetic source and disabled provider quota in local.ts|After the data provider and usage rights are approved, inject the authorised source and a real quota reservation function. Review the synthetic-only checks in [index.ts](index.ts) and the cached lastView together before storing live information.|
-|Local SQLite file or memory store|Keep both for development. For multiple instances, inject a shared Store and rerun restart, concurrent edit and duplicate-delivery tests. Never commit the local database.|
-|In-process polling and loopback HTTP|If hosting supplies a scheduler, turn off local polling and invoke monitor from that scheduler. Connect the HTTP adapter behind authentication and watch ownership checks before public access.|
-|In-app delivery and test publishers|For external alerts, add a consent-aware publisher and recipient mapping. Replace simulated acknowledgements in the deployed configuration only. Keep failure and retry tests.|
+## Configuration
 
-Before retiring the standalone demo as the main development entry point, run the same incident through the integrated engine. Verify one warning per transition, a valid alternative, recovery and a restart with no duplicate inbox entry. Keep [the shared contracts](../../contracts/index.ts) unchanged unless all consumers agree to a migration.
+Load environment variables from an ignored `.env` (for example with `node --env-file=.env src/runtime/local.ts`). Never commit or print credentials.
 
-Run commands from the repository root with Node 24.16 and installed dependencies. No credentials, cloud tools, network data or package changes required.
-
-## Try the backend now
-
-~~~sh
-npm run check
-node tests/integration/replay.ts
-~~~
-
-Open the printed watch URL. Press Enter in the terminal to advance the simulation, then refresh the browser. The first frame starts safe, the second new observation triggers a warning, the feed goes stale, a critical alert suggests train 90003, and two good observations confirm recovery. Use q then Enter to quit. Relaunch to resume the default SQLite watch. In PowerShell use the following for a fresh disposable run.
-
-~~~powershell
-$env:FOG_STORE = 'memory'
-node tests/integration/replay.ts
-Remove-Item Env:FOG_STORE
-~~~
-
-The scenario in tests/runtime/scenario.ts supplies fixed port replies only for the documented fictional pair. It never computes routes, risk or new predictions for a changed profile. Its clock advances manually. The local server binds 127.0.0.1 on FOG_PORT (default 3000). Default web origins are localhost and 127.0.0.1 on port 5173 via HTTP. SQLite files and sidecars stay in the ignored src/runtime/.local folder. The demo and integrated server have separate databases. Monitoring pauses while the process is stopped. The next tick evaluates overdue records without fabricating intervening updates.
-
-## Integration boundary
-
-After the public exports exist, run `node src/runtime/local.ts` or build and run `node dist/src/runtime/local.js`. This uses the current IST clock, one-minute polling and the synthetic engine. It never silently falls back to test doubles.
-
-* src/rail/index.ts supplies createSource and assess. src/planner/index.ts supplies plan. Only the entry point local.ts loads these files. Implementations must follow [the shared types](../../contracts/index.ts). Pure tests inject these dependencies. No edits to either engine are needed to test the runtime.
-* GET /v1/stations?q=X and GET /v1/run?runId=90001@2026-12-20 read a validated snapshot. POST /v1/plan delegates search, manual and recovery requests to the planner.
-* POST /v1/follow creates a watch. GET /v1/watch?id=UUID returns its current view and inbox. POST /v1/edit updates preferences or stops the watch. Send JSON, retain commandId across retries, and use the latest revision. Reload and reconfirm on 409. An unavailable source may return the last simulated view with its original timestamp and a warning.
-* See [protocol](../../docs/03-system.md) and [alert policy](../../docs/06-alerts.md). Watch persistence is deliberately restricted to synthetic data. Do not enable vendor caching until the retention rules and permissions have been reviewed.
-
-## Hosting handoff
-
-The present scope is a single trusted local passenger. The AWS design in docs/08-aws.md is a proposal. No provider or hosting topology is selected by this module. Use createBackend in host.ts to compose the following ports.
-
-|Port|Local implementation|Replacement point|
+|Variable|Required|Purpose|
 |---|---|---|
-|RailSource, Planner, Assess|Scripted replay or public engine exports|Inject the same contract implementations|
-|Store|FOG_STORE=sqlite by default or memory|Supply a Store in createBackend. Commit watch revision, notices and command atomically. Enforce version checks and unique IDs across processes. Return detached records.|
-|HTTP|listen on loopback|Map trusted gateway requests to backend.http with an explicit origin allowlist. It returns statusCode, headers and body.|
-|Scheduler|startPolling or manual frames|Call backend.monitor once per minute with an RFC3339 now and frame null. Use one scheduler.|
-|Publisher|Absent by default, in-app notices only|Optionally supply publish returning accepted, retry or failed. Single-subscriber test scope only. Pending alerts are rechecked against current preferences before dispatch.|
+|`FOG_SOURCE`|Yes|Must be `railcore` to enable the provider backend.|
+|`FOG_RAILCORE_KEY`|Yes|RailCore API key sent in `X-RailCore-Key` over fixed HTTPS endpoints.|
+|`FOG_MAX_PROVIDER_CALLS`|Yes|Cumulative integer cap from `1` to `400` enforced by the local SQLite budget ledger.|
+|`FOG_INTERCHANGES`|No|Comma-separated list of up to two station codes used for bounded one-change transfer searches.|
+|`FOG_STORE`|No|`sqlite` (default) or `memory` for watch/inbox/command storage.|
+|`FOG_PORT`|No|Loopback HTTP port (default `3000`).|
 
-The internal version guards leases and writes. The visible revision changes on edits and successful evaluations. Store times are epoch milliseconds. Expired rows are hidden on reads and cleaned during monitoring. Synthetic snapshots in local storage exist to keep the inbox usable during a data outage. A send acknowledged by the publisher is not proof of receipt. A crash after dispatch can duplicate a send.
+SQLite files remain under ignored `src/runtime/.local/`:
+- `provider-budget.sqlite`: shared local rolling-window request ledger and pause state (`attempts`, `pause`).
+- `railcore.sqlite`: watches, command idempotency records, and inbox events.
 
-## Future mobile support
+The budget ledger enforces conservative local rolling limits of `48/min`, `80/day`, and `min(FOG_MAX_PROVIDER_CALLS, 400)` per 31 days. It reserves attempts atomically before outbound I/O, rejects redirects, honours `Retry-After` on `429` and `503` responses, pauses when remaining provider quota headers drop to `<= 20%`, and disables further calls after `401`/`403`. It coordinates local processes sharing the same SQLite file only (no cross-host account coordination).
 
-[DB Navigator](https://www.bahn.de/service/fahrplaene/digitale-reisebegleitung) supports saved trips and travel updates. [Where is my Train](https://play.google.com/store/apps/details?id=com.whereismytrain.android) describes offline features and alarms. These are user-visible benchmarks. SQLite is our local implementation choice.
+## Exact permissions and caching
 
-Clients should retain the opaque watch id and last seen notice id, fetch on resume, and deduplicate by notice id. A mobile app can reuse the same JSON API. Closing a client leaves the backend running. A server shutdown pauses monitoring. Authenticated ownership, device registration, per-device revocation, push permissions and background delivery need separate design before any public or multi-user deployment. No device push or real emails are sent here.
+`src/runtime/coverage.ts` enforces exact dated station-pair verification (`GET /v1/routes/trains` with `from`, `to`, `date`, `match=station`, `trains=all`):
+- Boarding and alighting are permitted only for exact listed station pairs without explicit denials (`board`, `boarding_allowed`, `alight`, `alighting_allowed`) or passing/non-stop calls.
+- Multiple segments on the same run are combined only when every reachable `(board, exit)` pair implied by the per-call flags is itself verified; conflicting segments are skipped with a partial-coverage warning.
+- Unlisted pairs, passes, and explicit denials are rejected without inferring ticket eligibility.
+- Schedules, route listings, and station lookups are cached in memory (`50 min`, `5 min`, `10 min` TTLs).
+- Bounded search checks up to four direct candidates plus up to two configured interchanges (`2` legs each) on the requested IST date. Cached overflow schedules beyond the cap can still be parsed when quota is paused without issuing extra `/live` calls.
+- `GET /v1/watch` reads the saved endpoint-only view (`savedView`) without calling the provider. When a watch's profile changes via `POST /v1/edit`, reads note that reassessment is pending until the next monitoring check.
+- During monitoring failures (expired pair listings, quota pauses, or outages), the worker releases its lease immediately, backs off retries (`1` to `5 min`), preserves `lastChecked` and the saved timestamp, and emits at most one `stale` warning (or `ended` after expiry) without issuing a false all-clear.
+
+## Endpoint status
+
+|Operation|Status and notes|
+|---|---|
+|`GET /v1/stations`|Uses RailCore `stations/search` (`data.results`), cached for 10 min, max 10 matches.|
+|`GET /v1/run`|Fetches schedule and live report through the adapter; cannot independently verify pair eligibility.|
+|`POST /v1/plan` (manual)|Verifies exact dated legs and searches bounded onward backups; shifts backup date if delayed arrival crosses midnight.|
+|`POST /v1/plan` (search)|Bounded direct + optional interchange search; honestly marks partial/truncated coverage. `maxChanges=2` is capped by the planner.|
+|`POST /v1/plan` (recovery)|Station recovery searches onward from confirmed station and `readyAt`. Aboard recovery currently returns baseline only (planner limitation).|
+|`POST /v1/follow`|Revalidates dated legs, rejects infeasible/cancelled/skipped trips, stores endpoints and selected backup only.|
+|`GET /v1/watch`|Returns saved view and latest 30 inbox notices without provider calls.|
+|`POST /v1/edit`|Supports optimistic-locking `update` (resets pending streaks and marks reassessment pending) and terminal `stop`.|
+
+All error replies conform to `Problem`. `429 LIMIT` includes `retryAfterSec` in both the JSON body and the `Retry-After` HTTP header when the reset window is known.
+
+## Offline verification
+
+Run from the repository root (no credentials or network calls):
+
+```powershell
+npm.cmd run check
+node --test --test-isolation=none tests/integration/railcore.test.ts
+```
+
+## Known limitations
+
+- No live monitoring over moving trains, real notification delivery, fare quotes, or calibrated probabilities have been verified.
+- Transfer search covers configured interchanges on the requested IST date only; overnight connections arriving after midnight require searching the next day.
+- Live watch persistence and endpoint-only caching assume single-user trusted loopback operation. Multi-user deployment requires authentication, watch ownership checks, a shared store, and account-wide quota coordination.
+- `src/rail` and `src/planner` own adapter parsing, timeouts, motion projection, aboard recovery, and `maxChanges=2`; see handoff notes for upstream fixes needed there.

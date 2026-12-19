@@ -112,7 +112,7 @@ export class SQLiteStore implements Store {
   }
 }
 
-export function localStorage(name: 'replay' | 'synthetic') {
+export function localStorage(name: 'railcore') {
   const mode = process.env.FOG_STORE ?? 'sqlite'
   if (mode === 'memory') return { store: new MemoryStore(), close() { } }
   if (mode !== 'sqlite') throw Error('FOG_STORE must be sqlite or memory')
