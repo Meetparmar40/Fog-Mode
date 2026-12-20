@@ -27,7 +27,7 @@
     "@aws-sdk/lib-dynamodb": "3.1194.0",
     "react": "19.1.0",
     "react-dom": "19.1.0",
-    "zod": "4.3.6"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/node": "24.2.0",
