@@ -71,15 +71,15 @@ export function RouteCard({
         <div className="mmt-track" aria-label={duration(journey.elapsedMin) + ', ' + stopLabel}>
           <span className="mmt-duration">{duration(journey.elapsedMin)}</span>
           <div className="mmt-line" aria-hidden="true">
-            <span className="mmt-dot start" />
+            <span className="mmt-dot mmt-dot-start" />
             {card.layovers.map((l, idx) => (
               <span
                 key={l.code + '-' + idx}
-                className={'mmt-dot stop ' + l.tone}
+                className={'mmt-dot mmt-dot-stop ' + l.tone}
                 style={{ left: ((idx + 1) / (card.layovers.length + 1)) * 100 + '%' }}
               />
             ))}
-            <span className="mmt-dot end" />
+            <span className="mmt-dot mmt-dot-end" />
           </div>
           <span className="mmt-stops-text">{stopLabel}</span>
         </div>
