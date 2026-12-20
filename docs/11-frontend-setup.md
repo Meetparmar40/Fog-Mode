@@ -16,7 +16,7 @@ Implemented screens and behavior:
 - **Inbox & alert settings:** date-grouped alert history with unread badge and delivery status, severity floor, quiet hours with critical bypass, per-kind alert toggles, and email opt-in status.
 - **Responsive and keyboard behavior:** bottom tab bar on mobile, left rail at 768px+, 40/60 split at 1024px+, native form controls, visible focus, live status messages, and layouts tested at narrow and desktop widths.
 
-Backend-gated limits are surfaced honestly in the UI rather than mocked: `discovery.ts` currently searches direct and one-change routes only, `mode: 'aboard'` returns a not-implemented warning, live RailCore search only checks direct trains plus up to two `FOG_INTERCHANGES` hubs, fare quotes are empty, catch probabilities return `null` with an unavailable reason, and email delivery requires a configured publisher. See [07-experience.md](./07-experience.md) for the full delivery summary.
+Station search now supports zero to three switches, ranked interchanges, pagination and partial fare estimates. See the [frontend handoff](frontend-search.md) for pending controls. Aboard recovery still returns the baseline only. Catch probabilities remain unavailable until calibrated. Email requires a configured publisher.
 
 ## Prerequisites
 

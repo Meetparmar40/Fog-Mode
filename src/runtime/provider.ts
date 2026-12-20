@@ -4,7 +4,7 @@ import { Fault } from './index.ts'
 import { minute, day } from './store.ts'
 
 const origin = 'https://ir.railcore.tech'
-const paths = /^\/v1\/(stations\/search|routes\/trains|trains\/\d{4,6}\/(schedule|live))$/
+const paths = /^\/v1\/(stations\/search|stations\/[A-Z0-9]{1,6}\/live|fares\/estimate|routes\/trains|trains\/\d{4,6}\/(schedule|live))$/
 
 // Reserve attempts before I/O, including failures and retries. One ledger per account.
 // Rolling windows avoid guessing the provider's billing anniversary.
@@ -76,7 +76,8 @@ export function providerAccess(key: string, cap: number, file: string, send: Tra
     })
     const now = clock()
     const header = (name: string) => response.headers.get(name)
-    if (response.status === 401 || response.status === 403) unauthorized = true
+    const optional = url.pathname === '/v1/fares/estimate' || /^\/v1\/stations\/[^/]+\/live$/.test(url.pathname)
+    if (response.status === 401 || (response.status === 403 && !optional)) unauthorized = true
     if (response.status === 429 || (response.status === 503 && header('Retry-After'))) {
       const after = header('Retry-After') ?? ''
       const reset = /^\d+$/.test(after) ? now + Number(after)*1000 : Date.parse(after)
@@ -93,7 +94,7 @@ export function providerAccess(key: string, cap: number, file: string, send: Tra
     return response
   }
 
-  async function query(path: 'stations/search' | 'routes/trains', params: Record<string,string>) {
+  async function query(path: 'stations/search' | 'routes/trains' | 'fares/estimate' | `stations/${string}/live`, params: Record<string,string>) {
     const url = new URL('/v1/'+path,origin)
     url.search = new URLSearchParams(params).toString()
     try {

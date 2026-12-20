@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   api, Result, Tick, Watch, World, type Assess, type Leg, type Planner, type PlanInput,
-  type Problem, type RailSource, type RequestFor,
+  type Problem, type RailSource, type RequestFor, type SearchWindow,
 } from '../../contracts/index.ts'
 import { allowed, evaluate, staleTransition } from './alerts.ts'
 import { day, minute, type Meta, type Store } from './store.ts'
@@ -66,10 +66,10 @@ function checkId(id: string) {
 export function createRuntime(deps: Dependencies) {
   const { store } = deps
   const wall = deps.wallClock ?? Date.now
-  async function load(tick: Tick, refresh: string[], input?: PlanInput) {
+  async function load(tick: Tick, refresh: string[], input?: PlanInput, window?: SearchWindow) {
     refresh.forEach(checkId)
     try {
-      const world = World.parse(await deps.source.load(tick, refresh, input))
+      const world = World.parse(await deps.source.load(tick, refresh, input, window))
       if (Date.parse(world.now) !== Date.parse(tick.now) || world.runs.some(r => r.source !== world.source))
         throw Error()
       return world
@@ -79,10 +79,16 @@ export function createRuntime(deps: Dependencies) {
     }
   }
 
-  function plan(world: World, input: PlanInput) {
+  function plan(world: World, input: PlanInput, overflow?: Result['options']) {
     const result = deps.plan(world, input, deps.assess)
     if (!result.ok) throw new Fault(result.code, result.message, result.field)
     const view = Result.parse(result.result)
+    if (overflow && result.overflow?.length) {
+      overflow.push(...result.overflow)
+      view.warnings = view.warnings.filter(w => !w.startsWith('Showing the top '))
+      view.runs = world.runs
+      view.stations = world.stations
+    }
     if (world.warnings.some(w => w.startsWith('Partial coverage.'))) view.truncated = true
     if (view.source !== world.source || Date.parse(view.now) !== Date.parse(world.now) ||
       view.runs.some(r => r.source !== world.source)) throw Error('Inconsistent source')
@@ -109,8 +115,8 @@ export function createRuntime(deps: Dependencies) {
     delete w.reassess
     w.lastView = savedView(view)
     const alternatives = [view.next]
-    if (w.legs.length === 3) {
-      try { alternatives.push(manual(w, world, 1).next) } catch { alternatives.push(null) }
+    for (let offset = 1; offset < w.legs.length - 1; offset++) {
+      try { alternatives.push(manual(w, world, offset).next) } catch { alternatives.push(null) }
     }
     return evaluate(w, view, alternatives, !!deps.publish)
   }
@@ -213,6 +219,44 @@ export function createRuntime(deps: Dependencies) {
     return read(w, tick, view)
   }
 
+  type Page = {
+    query: string, expires: number, window: SearchWindow, seen: Set<string>, rest?: Result
+  }
+  const pages = new Map<string,Page>()
+  async function search(data: Extract<PlanInput,{ mode: 'search' }>, tick: Tick) {
+    const query = JSON.stringify({ ...data, cursor: undefined, frame: tick.frame })
+    for (const [key,page] of pages) if (page.expires <= wall()) pages.delete(key)
+    const page: Page | undefined = data.cursor ? pages.get(data.cursor) : {
+      query, expires: wall()+2*minute, window: { directOffset: 0, more: false }, seen: new Set(),
+    }
+    if (!page || page.query !== query) throw new Fault('INVALID','Restart search. Cursor expired or filters changed.','cursor')
+    const window = { ...page.window, more: false }
+    const seen = new Set(page.seen)
+    const extra: Result['options'] = []
+    const view = page.rest ?? plan(await load(tick, [], data, window), data, extra)
+    if (page.rest) window.more = page.window.more
+    const options = [...view.options,...extra].filter(j => {
+      const id = JSON.stringify(j.legs)
+      if (seen.has(id)) return false
+      seen.add(id)
+      return true
+    })
+    const remaining = options.slice(6)
+    const result = { ...view, options: options.slice(0,6) }
+    const runs = new Set(result.options.flatMap(j => j.legs.map(leg => leg.runId)))
+    result.runs = view.runs.filter(r => runs.has(r.id))
+    const stations = new Set(result.runs.flatMap(r => r.calls.map(c => c.station)))
+    result.stations = view.stations.filter(s => stations.has(s.code))
+    if (remaining.length || window.more) {
+      if (pages.size >= 64) pages.delete(pages.keys().next().value!)
+      result.nextCursor = randomUUID()
+      pages.set(result.nextCursor,{ query, expires: page.expires, window, seen: new Set([...page.seen,
+        ...result.options.map(j => JSON.stringify(j.legs))]),
+        ...(remaining.length ? { rest: { ...view, options: remaining } } : {}) })
+    }
+    return Result.parse(result)
+  }
+
   async function request(method: string, path: string, input: unknown, tick: Tick) {
     Tick.parse(tick)
     const op = Object.values(api).find(o => o.path === path && o.method === method)
@@ -249,7 +293,7 @@ export function createRuntime(deps: Dependencies) {
       const stations = world.stations.filter(s => run.calls.some(c => c.station === s.code))
       return api.run.output.parse({ now: tick.now, run, stations })
     }
-    if ('mode' in data) return plan(await load(tick, 'legs' in data ? ids(data.legs) : [], data), data)
+    if ('mode' in data) return data.mode === 'search' ? search(data,tick) : plan(await load(tick,ids(data.legs),data),data)
     if ('commandId' in data) return mutate(data, tick)
     return read(await current(data.id, Date.parse(tick.now)), tick)
   }

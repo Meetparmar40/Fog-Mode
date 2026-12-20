@@ -83,12 +83,13 @@ export const plan: Planner = (snapshot, request, assess) => {
     const ctx = { world, now, input, assess, ...tickets(world, input, now) }
     const search = enumerate(ctx, { start: input.from, destination: input.to, ready }, stations)
     warnings.push(...search.warnings)
-    if (input.maxChanges === 2) warnings.push('Partial coverage. Only direct and one-change journeys were searched.')
     if (!search.options.length) warnings.push('No feasible journey in this snapshot for the requested IST boarding day.')
-    if (!search.options.length || search.truncated || input.maxChanges === 2)
+    if (!search.options.length || search.truncated)
       warnings.push(input.maxChanges === 0 ? 'Direct trains only, within 48 hours of departure.' :
-        'Search allows one change, 12 hours per transfer and 48 hours from first departure.')
-    return success(null, search.options, null, search.truncated || input.maxChanges === 2)
+        'Search allows up to ' + input.maxChanges + ' changes, 12 hours per transfer and 48 hours from first departure.')
+    const outcome = success(null, search.options, null, search.truncated)
+    if (outcome.ok && search.overflow.length) outcome.overflow = search.overflow
+    return outcome
   }
   if (input.mode === 'station') {
     if (!stations.has(input.at)) return failure('at', 'Unknown recovery station.', 'MISSING')

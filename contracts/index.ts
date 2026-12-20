@@ -69,24 +69,24 @@ export const Assessment = object({
 export const AssessInput = object({
   now: instant, inbound: Run, exitSeq: seq, outbound: Run, boardSeq: seq, profile: Profile,
 })
-const legs = z.array(Leg).min(1).max(3)
+const legs = z.array(Leg).min(1).max(4)
 const sort = z.enum(['arrival', 'cost', 'reliability'])
 const base = { profile: Profile, sort, classCode: text, quota: text }
-const recovery = { ...base, legs, retained: z.array(Leg).max(3) }
+const recovery = { ...base, legs, retained: z.array(Leg).max(4) }
 export const PlanInput = z.discriminatedUnion('mode', [
   object({
     ...base, mode: z.literal('search'), from: code, to: code,
-    day: z.iso.date(), maxChanges: count.max(2),
+    day: z.iso.date(), maxChanges: count.max(3).default(1), cursor: z.uuid().optional(),
   }),
   object({ ...base, mode: z.literal('manual'), legs }),
   object({
     ...recovery, mode: z.literal('aboard'),
-    currentLeg: count.max(2), lastPassedSeq: seq,
+    currentLeg: count.max(3), lastPassedSeq: seq,
   }),
   object({ ...recovery, mode: z.literal('station'), at: code, readyAt: instant }),
 ])
 export const Journey = object({
-  legs, changes: z.array(Assessment).max(2),
+  legs, changes: z.array(Assessment).max(3),
   depart: instant, arrive: instant, elapsedMin: count, remainingMin: count,
   deltaMin: z.number().nullable(), worst: Band.nullable(),
   totalPaise: count.nullable(), additionalPaise: count.nullable(),
@@ -95,7 +95,7 @@ export const Journey = object({
 export const Result = object({
   now: instant, source, version: text, stations: z.array(Station), runs: z.array(Run),
   baseline: Journey.nullable(), options: z.array(Journey).max(10),
-  next: Journey.nullable(), truncated: z.boolean(), warnings,
+  nextCursor: z.uuid().optional(), next: Journey.nullable(), truncated: z.boolean(), warnings,
 })
 export const Severity = z.enum(['info', 'warning', 'critical'])
 export const Kind = z.enum([
@@ -173,15 +173,17 @@ export type Watch = z.infer<typeof Watch>
 export type Notice = z.infer<typeof Notice>
 export type Problem = z.infer<typeof Problem>
 export type Assess = (input: z.infer<typeof AssessInput>) => Assessment
-export type PlanOutcome = { ok: true, result: Result } | {
+export type PlanOutcome = { ok: true, result: Result, overflow?: Journey[] } | {
   ok: false, code: 'MISSING' | 'INFEASIBLE', message: string, field: string | null
 }
 export type Planner = (world: World, input: PlanInput, assess: Assess) => PlanOutcome
 
 export const Tick = object({ now: instant, frame: count.nullable() })
 export type Tick = z.infer<typeof Tick>
+// Internal bounded continuation, owned by the runtime. Never accepted from HTTP.
+export type SearchWindow = { paths?: string[][], directOffset: number, more: boolean }
 export interface RailSource {
-  load(tick: Tick, refreshRunIds: readonly string[], coverage?: PlanInput): Promise<World>
+  load(tick: Tick, refreshRunIds: readonly string[], coverage?: PlanInput, window?: SearchWindow): Promise<World>
   stations?(query: string): Promise<Station[]>
 }
 export type RailTransport = (url: URL, init: RequestInit) => Promise<Response>

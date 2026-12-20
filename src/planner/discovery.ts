@@ -67,7 +67,7 @@ function departures(ctx: Context, route: Route, stations: Set<string>) {
       if (board.station === route.destination && alightable(board)) end = board
       if (board.kind === 'halt' && board.board && board.departure && board.station !== route.destination) {
         const time = epoch(board.departure)
-        if (time >= route.ready && (board.station === route.start || end)) {
+        if (time >= route.ready && (board.station === route.start || end || (ctx.input.mode === 'search' && ctx.input.maxChanges > 1))) {
           const list = index.get(board.station) ?? []
           list.push({ run, board, index: i, time, end })
           index.set(board.station, list)
@@ -124,9 +124,9 @@ function admit(ctx: Context, prior: Segment | undefined, candidate: Segment, rea
   return { change, warnings }
 }
 
-function label(part: Segment, view: Journey) {
+function label(part: Segment, view: Journey, parts: Segment[] = [part]) {
   return {
-    part, view, path: signature(view), arrival: Date.parse(view.arrive), departure: Date.parse(view.depart),
+    part, parts, view, path: signature(view), arrival: Date.parse(view.arrive), departure: Date.parse(view.depart),
     margin: Math.min(...view.changes.map(c => c.conservativeMin ?? -Infinity)),
   }
 }
@@ -177,7 +177,7 @@ export function enumerate(ctx: Context, route: Route, stations: Set<string>) {
   const first = index.get(start) ?? []
   const day = input.mode === 'search' ? Date.parse(input.day + 'T00:00:00+05:30') : null
   const connect = input.mode !== 'search' || input.maxChanges > 0
-  const prefixes = new Map<string, Label[]>()
+  let prefixes = new Map<string, Label[]>()
   const direct: Label[] = []
   const connected: Label[] = []
   let next: Label | undefined
@@ -218,25 +218,45 @@ export function enumerate(ctx: Context, route: Route, stations: Set<string>) {
     }
   }
 
-  // Only departures that reach the destination can finish the second round.
-  roundTwo: for (const [station, labels] of prefixes) {
-    const list = index.get(station)!
-    for (const prefix of labels) {
-      const until = Math.min(prefix.arrival + transferWindow, prefix.departure + horizon)
-      for (let i = lowerBound(list, prefix.arrival); i < list.length; i++) {
-        const { time, run, board, end } = list[i]!
-        if (time > until) break
-        if (!end || run.id === prefix.part.run.id) continue
-        if (++expanded > expansionLimit) break roundTwo
-        const part = segment(run, board, end)
-        if (epoch(part.arrival) > prefix.departure + horizon) continue
-        const admission = admit(ctx, prefix.part, part, ready)
-        if (!admission?.change) continue
-        const view = journey(ctx, [prefix.part, part], [admission.change], baseline,
-          [...prefix.view.warnings, ...admission.warnings])
-        complete(label(part, view), connected)
+  const rounds = input.mode === 'search' ? input.maxChanges : 1
+  roundsLoop: for (let depth = 1; depth <= rounds && prefixes.size; depth++) {
+    const following = new Map<string, Label[]>()
+    for (const [station, labels] of prefixes) {
+      const list = index.get(station)!
+      for (const prefix of labels) {
+        const until = Math.min(prefix.arrival + transferWindow, prefix.departure + horizon)
+        for (let i = lowerBound(list, prefix.arrival); i < list.length; i++) {
+          const { time, run, board, index: position, end } = list[i]!
+          if (time > until) break
+          if (prefix.parts.some(p => p.run.id === run.id)) continue
+          if (depth === rounds && !end) continue
+          const exits = depth === rounds ? [end!] : run.calls.slice(position + 1)
+          for (const exit of exits) {
+            if (++expanded > expansionLimit) break roundsLoop
+            if (!alightable(exit)) continue
+            const final = exit.station === destination
+            if (!final && (!index.has(exit.station) || exit.station === station ||
+              prefix.parts.some(p => p.board.station === exit.station))) continue
+            const part = segment(run, board, exit)
+            if (epoch(part.arrival) > prefix.departure + horizon) continue
+            const admission = admit(ctx, prefix.part, part, ready)
+            if (!admission?.change) continue
+            const parts = [...prefix.parts, part]
+            const view = journey(ctx, parts, [...prefix.view.changes, admission.change], baseline,
+              [...prefix.view.warnings, ...admission.warnings])
+            const item = label(part, view, parts)
+            if (final) {
+              complete(item, connected)
+              break
+            }
+            const bucket = following.get(exit.station) ?? []
+            if (retain(ctx, bucket, item)) limited = true
+            following.set(exit.station, bucket)
+          }
+        }
       }
     }
+    prefixes = following
   }
   const results = [...direct, ...connected].sort((a, b) => rank(ctx, a, b))
   const warnings: string[] = []
@@ -245,7 +265,8 @@ export function enumerate(ctx: Context, route: Route, stations: Set<string>) {
   if (expanded > expansionLimit) warnings.push('Search limit reached at 50,000 downstream expansions.')
   if (results.length > resultLimit) warnings.push('Showing the top ' + resultLimit + ' ranked journeys.')
   return {
-    options: results.slice(0, resultLimit).map(item => item.view), next: next?.view ?? null,
+    options: results.slice(0, resultLimit).map(item => item.view),
+    overflow: results.slice(resultLimit).map(item => item.view), next: next?.view ?? null,
     truncated: limited || expanded > expansionLimit, warnings,
   }
 }

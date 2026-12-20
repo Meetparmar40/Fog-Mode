@@ -194,9 +194,8 @@ test('F2/F3 station errors, missing calendar and requested two changes are disti
   const empty = search(world())
   assert.deepEqual(empty.options, [])
   assert.match(empty.warnings.join(' '), /snapshot.*12 hours.*48 hours/)
-  const incomplete = search(w, { maxChanges: 2 })
-  assert.ok(incomplete.truncated && incomplete.options.length === 1)
-  assert.match(incomplete.warnings.join(' '), /one-change/)
+  const extended = search(w, { maxChanges: 2 })
+  assert.ok(!extended.truncated && extended.options.length === 1)
 })
 
 test('F2 repeated station calls use sequence identity and only allow a still boardable visit', () => {

@@ -14,7 +14,7 @@ src/web covers the station-based route planner and the followed trip across thre
 * **Settings** covers severity floor, quiet hours with critical bypass, per-kind alert toggles, and email opt-in status.
 * **Error formatting** (`src/web/api.ts`) formats long `429 LIMIT` retry windows in minutes, hours, or days (instead of large raw minute counts).
 
-Backend limits still visible in the UI: `src/planner/discovery.ts` searches direct and one-change routes only (`maxChanges: 2` reports partial coverage), `mode: 'aboard'` returns the original journey with its not-implemented warning, live RailCore `src/runtime/coverage.ts` searches direct trains plus up to two configured `FOG_INTERCHANGES` hubs, fare quotes are empty (`Fare unknown`), and `src/rail/assess.ts` returns `probability: null` with its unavailable reason until calibrated data exists. Email delivery requires a configured publisher. The rest of this page remains the full design.
+Station search now supports zero to three switches, ranked interchanges, pagination and partial fare estimates. See the [frontend handoff](frontend-search.md) for pending controls. Aboard recovery still returns the baseline only. Catch probabilities remain unavailable until calibrated. Email requires a configured publisher.
 
 ## Flows and layout
 

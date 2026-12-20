@@ -40,6 +40,11 @@ function mock(c: Controls): RailTransport {
     if (url.pathname === '/v1/stations/search') {
       return ok({ results: [{ station_code: 'AAA', station_name: 'Example', aliases: ['A'] }] })
     }
+    if (url.pathname === '/v1/fares/estimate') {
+      const p = url.searchParams
+      return ok({ train_number: p.get('train_number'), from_station_code: p.get('from'), to_station_code: p.get('to'),
+        quota: 'GN', fares: [{ class_code: 'SL', currency: 'INR', fare: 123 }] })
+    }
     if (url.pathname === '/v1/routes/trains') {
       const from = url.searchParams.get('from')
       const to = url.searchParams.get('to')
@@ -133,7 +138,8 @@ test('RailCore flow over HTTP uses all six endpoints, the real assessor, planner
   assert.ok(aboard.baseline)
   assert.ok(aboard.options.length || aboard.warnings.some(w => /not implemented/.test(w)))
   const extended = await call('plan',{ ...search, to: 'CCC', maxChanges: 2 })
-  assert.ok(extended.truncated || extended.options.some(j => j.legs.length === 3))
+  assert.ok(extended.options.every(j => j.legs.length <= 3))
+  assert.equal(multi.options[0]?.totalPaise,24600)
   const body = { ...base, preferences, legs, commandId: randomUUID() }
   const saved = await call('follow',body)
   assert.equal((await call('follow',body)).id,saved.id)

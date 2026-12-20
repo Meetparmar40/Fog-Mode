@@ -40,12 +40,15 @@ test('planning modes enforce date, policy and progress shapes', () => {
   }
   const schema = api.plan.input
   schema.parse(search)
+  schema.parse({ ...search, maxChanges: 3 })
+  const defaults = schema.parse({ ...search, maxChanges: undefined })
+  assert.ok(defaults.mode === 'search' && defaults.maxChanges === 1)
   const recovery = { ...base, sort: 'cost', legs: [leg], retained: [] }
   schema.parse({ ...recovery, mode: 'aboard', currentLeg: 0, lastPassedSeq: 2 })
   schema.parse({ ...recovery, mode: 'station', at: 'X', readyAt: '2026-12-20T10:00:00+05:30' })
   for (const bad of [
     { ...search, day: '2026-02-30' },
-    { ...search, maxChanges: 3 },
+    { ...search, maxChanges: 4 },
     { ...search, profile: { ...profile, reserveMin: -1 } },
     { ...recovery, mode: 'aboard' },
     { ...cases.plan, legs: [] },

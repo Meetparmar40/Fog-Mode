@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Station, type Leg, type PlanInput, type RailSource, type Run, type SourceOptions, type Tick, type World,
-  type RailTransport as Transport, type StopPermissions } from '../../contracts/index.ts'
+  type RailTransport as Transport, type SearchWindow, type StopPermissions } from '../../contracts/index.ts'
+import { network } from './network.ts'
 import { Fault } from './index.ts'
 import type { Access } from './provider.ts'
 import { day, minute } from './store.ts'
@@ -93,6 +94,9 @@ function memo<T>(access: Access, ttl: number) {
 }
 
 export function coverage(access: Access, factory: Factory, hubs: string[] = []) {
+  const graph = network()
+  const boards = memo<string[]>(access, 5*minute)
+  const prices = memo<{ paise: number, checkedAt: string, expiresAt: string }>(access, 5*minute)
   const schedules = memo<unknown>(access, 50*minute)
   const routes = memo<Listing[]>(access, 5*minute)
   const lookup = memo<Station[]>(access, 10*minute)
@@ -109,6 +113,8 @@ export function coverage(access: Access, factory: Factory, hubs: string[] = []) 
       }
       const body: unknown = await res.json()
       if (schedule.parse(body).data.train_number !== train) throw unavailable()
+      graph.learn(train, schedule.parse(body).data.stops.filter(s => s.stop_type !== 'PASSING' && s.is_stop !== false)
+        .sort((a,b) => a.sequence-b.sequence).map(s => s.station_code))
       return body
     })
   }
@@ -161,7 +167,7 @@ export function coverage(access: Access, factory: Factory, hubs: string[] = []) 
     })
   }
 
-  async function load(tick: Tick, refresh: readonly string[], input?: PlanInput) {
+  async function load(tick: Tick, refresh: readonly string[], input?: PlanInput, window?: SearchWindow) {
     if (tick.frame !== null) throw new Fault('INVALID','Replay frames cannot be used with RailCore')
     const required = new Set(refresh)
     for (const id of required) {
@@ -188,12 +194,30 @@ export function coverage(access: Access, factory: Factory, hubs: string[] = []) 
       permissions.push(segment)
       return true
     }
-    const add = async (route: Pair, limit: number, exclude?: string, ready?: string) => {
+    const corridors: string[][] = []
+    const search = input?.mode === 'search' ? input : undefined
+    const add = async (route: Pair, limit: number, exclude?: string, ready?: string, inbound?: number[]) => {
       const rows = await listings(route)
       names.set(route.from,rows[0]?.from_station_name ?? route.from)
       names.set(route.to,rows[0]?.to_station_name ?? route.to)
-      const candidates = rows.filter(row => row.train_number !== exclude && (!ready || row.departure_time >= ready))
-        .sort((a,b) => a.departure_time.localeCompare(b.departure_time))
+      const direct = search && route.from === search.from && route.to === search.to
+      const offset = direct ? window?.directOffset ?? 0 : 0
+      const arrivals: number[] = []
+      const minimum = (5 + (search?.profile.extraMin ?? 0) + (search?.profile.reserveMin ?? 0))*minute
+      const candidates = rows.filter(row => {
+        if (row.train_number === exclude || (ready && row.departure_time < ready) ||
+          row.board === false || row.boarding_allowed === false || row.alight === false || row.alighting_allowed === false)
+          return false
+        if (!inbound?.length) return true
+        const departure = Date.parse(route.date+'T'+row.departure_time+':00+05:30')
+        return inbound.some(arrival => departure >= arrival+minimum && departure <= arrival+720*minute)
+      })
+        .sort((a,b) => a.departure_time.localeCompare(b.departure_time) || a.train_number.localeCompare(b.train_number))
+        .slice(offset)
+      if (window && direct) {
+        window.directOffset += limit
+        window.more = candidates.length > limit
+      }
       if (candidates.length > limit) warnings.add(partial)
       // A later cached run can still serve a dated search when the budget runs out.
       // Never allow unrelated runs from previous searches into this snapshot.
@@ -205,10 +229,16 @@ export function coverage(access: Access, factory: Factory, hubs: string[] = []) 
       let checked = 0
       for (const { row, tail } of selected) {
         try {
-          const segment = resolve(row,route,await stops(row.train_number))
+          const line = await stops(row.train_number)
+          const segment = resolve(row,route,line)
           checked++
           if (!segment) { warnings.add(partial); continue }
           if (!grant(segment)) continue
+          const exit = line.find(s => s.sequence === segment.exit)!
+          const arriveDay = shift(segment.id.split('@')[1]!,exit.day-1)
+          arrivals.push(Date.parse(arriveDay+'T'+row.arrival_time+':00+05:30'))
+          if (direct) corridors.push(line.filter(s => s.sequence > segment.board && s.sequence < segment.exit &&
+            s.stop_type === 'HALT' && s.is_stop !== false).sort((a,b) => a.sequence-b.sequence).map(s => s.station_code))
           include.add(segment.id)
           if (tail && !primary.has(segment.id)) tailOnly.add(segment.id)
           else {
@@ -221,6 +251,7 @@ export function coverage(access: Access, factory: Factory, hubs: string[] = []) 
         }
       }
       if (failure && checked === 0) throw failure
+      return arrivals
     }
 
     if (input?.mode === 'search') {
@@ -230,21 +261,69 @@ export function coverage(access: Access, factory: Factory, hubs: string[] = []) 
       const ready = date === localNow.slice(0,10) ? localNow.slice(11,16) : undefined
       let directFailure: unknown
       try {
-        await add({ from,to,date },4,undefined,ready)
+        await add({ from,to,date },input.maxChanges ? 4 : 6,undefined,ready)
       } catch (error) {
-        if (input.maxChanges === 0 || !(error instanceof Fault) || error.code !== 'LIMIT') throw error
-        directFailure = error
+        if (input.maxChanges === 0 || !(error instanceof Fault) || !['LIMIT','MISSING'].includes(error.code)) throw error
+        if (error.code === 'LIMIT') directFailure = error
+        names.set(from,from)
+        names.set(to,to)
         warnings.add(partial)
       }
       if (input.maxChanges > 0) {
-        for (const hub of hubs.filter(h => h !== from && h !== to).slice(0,2)) {
-          try {
-            await add({ from,to: hub,date },2,undefined,ready)
-            await add({ from: hub,to,date },2,undefined,ready)
-          } catch { warnings.add(partial) }
+        const rank = () => graph.paths(from,to,input.maxChanges,corridors,hubs)
+        let paths = window?.paths ?? rank()
+        // On a cold start a board provides candidate train numbers only. Always
+        // recheck exact station pairs on the passenger's requested boarding day.
+        if (!window?.paths && !corridors.length && !hubs.length && (!paths.length || !graph.score(from) || !graph.score(to))) {
+          for (const station of [from,to]) {
+            try {
+              const trains = await boards(station,async () => {
+                const body = await access.query(`stations/${station}/live`,{ window_hours: '8' })
+                const rows = z.object({ success: z.literal(true), data: z.object({
+                  trains: z.array(z.object({ train_number: z.string() })),
+                }) }).parse(body).data.trains
+                return [...new Set(rows.map(r => r.train_number).filter(n => number.safeParse(n).success))].slice(0,3)
+              })
+              await Promise.allSettled(trains.map(timetable))
+            } catch { warnings.add(partial) }
+          }
+          paths = rank()
         }
-        warnings.add('Transfer search covers configured interchanges on the requested day only.')
-        warnings.add('Overnight transfers arriving after midnight require searching the next day.')
+        const batch = paths.slice(0,2)
+        if (window) {
+          window.paths = paths.slice(batch.length)
+          window.more ||= window.paths.length > 0
+        }
+        if (!batch.length) warnings.add('Partial coverage. No further interchange candidates in this index.')
+        if (paths.length > batch.length) warnings.add('More interchange candidates can be searched.')
+        let probes = 0
+        for (const path of batch) {
+          let origin = from
+          let arrivals: number[] = []
+          for (const target of [...path,to]) {
+            const days = new Map<string,string>()
+            if (origin === from) days.set(date,ready ?? '00:00')
+            else for (const arrival of arrivals) {
+              const earliest = arrival + (5+input.profile.extraMin+input.profile.reserveMin)*minute
+              const local = new Date(earliest+330*minute).toISOString()
+              const d = local.slice(0,10)
+              const time = local.slice(11,16)
+              if ((days.get(d) ?? '24:00') > time) days.set(d,time)
+              if (new Date(arrival+12*60*minute+330*minute).toISOString().slice(0,10) > d)
+                days.set(shift(d,1),'00:00')
+            }
+            const inbound = arrivals
+            arrivals = []
+            if (days.size > 2) warnings.add(partial)
+            for (const [date,after] of [...days].sort().slice(0,2)) {
+              if (++probes > 12) { warnings.add(partial); break }
+              try { arrivals.push(...await add({ from: origin,to: target,date },2,undefined,after,inbound)) }
+              catch { warnings.add(partial) }
+            }
+            if (!arrivals.length) break
+            origin = target
+          }
+        }
       }
       if (directFailure && include.size === 0) throw directFailure
     }
@@ -330,11 +409,39 @@ export function coverage(access: Access, factory: Factory, hubs: string[] = []) 
     if (runs.length && !await access.reserve(tick.now,'railcore'))
       warnings.add('Provider requests paused. Verify report times before changing trains.')
     for (const run of runs) for (const c of run.calls) names.set(c.station,c.station)
+    const quotes: World['quotes'] = []
+    if (search && ['GN','TQ'].includes(search.quota)) {
+      if (permissions.length > 12) warnings.add('Fare estimate lookup limited to 12 segments.')
+      for (const p of permissions.slice(0,12)) {
+        const run = runs.find(r => r.id === p.id)
+        const from = run?.calls.find(c => c.seq === p.board)?.station
+        const to = run?.calls.find(c => c.seq === p.exit)?.station
+        if (!from || !to || run?.status === 'cancelled') continue
+        const params = { train_number: p.id.split('@')[0]!, from,to, class: search.classCode, quota: search.quota }
+        try {
+          const price = await prices(JSON.stringify(params),async () => {
+            const body = await access.query('fares/estimate',params)
+            const { data } = z.object({ success: z.literal(true), data: z.object({
+              train_number: number, from_station_code: code, to_station_code: code, quota: z.string(),
+              fares: z.array(z.object({ class_code: z.string(), currency: z.string(), fare: z.int().positive() })),
+            }) }).parse(body)
+            const rows = data.fares.filter(r => r.class_code === params.class && r.currency === 'INR')
+            if (data.train_number !== params.train_number || data.from_station_code !== from ||
+              data.to_station_code !== to || data.quota !== params.quota || rows.length !== 1) throw unavailable()
+            const paise = rows[0]!.fare*100
+            if (!Number.isSafeInteger(paise)) throw unavailable()
+            return { paise, checkedAt: tick.now, expiresAt: new Date(Date.parse(tick.now)+5*minute).toISOString() }
+          })
+          quotes.push({ ...price, leg: { runId: p.id,boardSeq: p.board,exitSeq: p.exit },
+            classCode: search.classCode, quota: search.quota, availability: 'unknown' })
+        } catch { warnings.add('Some fare estimates unavailable. Verify with the booking provider.') }
+      }
+    }
     const known = new Map(world?.stations.map(s => [s.code,s]))
     return {
       source: 'railcore' as const, now: tick.now, version: tick.now,
       runs, stations: [...names].map(([code,name]) => known.get(code) ?? { code,name,aliases: [] }),
-      quotes: [], warnings: [...warnings],
+      quotes, warnings: [...warnings],
     }
   }
 
