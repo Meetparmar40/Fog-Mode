@@ -10,7 +10,7 @@ Draft for the team to edit and submit. Check every claim against the recording.
 
 **Where AWS fits.** API Gateway routes six operations to one Lambda function. A second Lambda function checks saved trips, and an EventBridge Scheduler rule is defined to run it each minute. DynamoDB stores trips, alerts and repeated commands, and its conditional transactions stop two checks sending one alert twice. In the video this runs locally with the AWS SAM CLI and DynamoDB Local, and we trigger the checks by hand.
 
-**Limits.** The demo trip is simulated, with invented trains and places. Walking times are planning values, not measured ones. Live RailCore data is opt-in and has not been tested on a moving train. We show no probabilities because we have no validated data, and we don't check fares or tickets. Nothing is deployed to the cloud.
+**Limits.** The demo trip is simulated, with invented trains and places. Walking times are planning values, not measured ones. Live RailCore data is opt-in. We planned and followed one real connection the day before it ran, but have not tested a moving train. We show no probabilities because we have no validated data, and we don't check fares or tickets. Nothing is deployed to the cloud.
 
 **Credits.** React, Vite, Zod, TypeScript, ESLint and esbuild, AWS SDK for JavaScript, AWS SAM CLI, DynamoDB Local. AI coding tools: Claude Code, Codex. Team: add names, and any other AI tools used.
 

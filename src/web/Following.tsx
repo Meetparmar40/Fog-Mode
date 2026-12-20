@@ -3,7 +3,7 @@ import type { Leg, Result, Watch } from '../../contracts/index.ts'
 import { explain, Failure } from './api.ts'
 import { call, commandIds } from './client.ts'
 import {
-  arrivalChange, clock, clockFrom, facts, message, number, pendingReview, standing, focus, station, unseen, verdict, worstFirst,
+  arrivalChange, clock, clockFrom, facts, message, number, pendingReview, standing, focus, station, timetableOnly, unseen, verdict, worstFirst,
 } from './view.ts'
 import { Stepper, VerdictPanel } from './Verdict.tsx'
 import { Settings } from './Settings.tsx'
@@ -72,7 +72,8 @@ export function Following({ watch, offline, silentMin, seen, onSeen, onWatch, re
   const top = alerts[0]
   const next = active ? view.next : null
   const change = focus(view)
-  const calm = shown.tone === 'safe' && (!change || standing(watch.inbox, change.subject)?.kind !== 'risk')
+  const roomy = !!change && timetableOnly(change) && !shown.foggy && change.assessment.slackMin >= 15
+  const calm = (shown.tone === 'safe' || roomy) && (!change || standing(watch.inbox, change.subject)?.kind !== 'risk')
   const destination = view.baseline?.legs.at(-1)
   const lastStation = destination && view.runs.find(r => r.id === destination.runId)?.calls.find(c => c.seq === destination.exitSeq)?.station
 
@@ -84,7 +85,7 @@ export function Following({ watch, offline, silentMin, seen, onSeen, onWatch, re
   const backup = next && (
     <div className="backup">
       <p className="backup-train"><b>{number(next.legs[0]!.runId)}</b> {view.runs.find(r => r.id === next.legs[0]!.runId)?.name}</p>
-      <p className="times">{clock(next.depart)} <span>to</span> {clockFrom(next.arrive, next.depart)}</p>
+      <p className="times">{clockFrom(next.depart, view.now)} <span>to</span> {clockFrom(next.arrive, next.depart)}</p>
       <p>{arrivalChange(next, view.baseline)}{next.legs.length > 1 && ', with ' + (next.legs.length - 1) + ' more change'}</p>
       <p className="hint">{next.totalPaise === null ? 'Fare not known.' : 'Fare ₹' + next.totalPaise / 100 + '.'} Ask staff whether your ticket covers this train before you board.</p>
     </div>
@@ -126,7 +127,7 @@ export function Following({ watch, offline, silentMin, seen, onSeen, onWatch, re
           )}
           {error && <p className="error" role="alert">{error}</p>}
           {active && change && calm && next && (
-            <details className="next"><summary>If things change: train {number(next.legs[0]!.runId)} at {clock(next.depart)}</summary>{backup}</details>
+            <details className="next"><summary>If things change: train {number(next.legs[0]!.runId)} at {clockFrom(next.depart, view.now)}</summary>{backup}</details>
           )}
         </div>
         <div>

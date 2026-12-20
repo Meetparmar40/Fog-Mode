@@ -13,6 +13,8 @@ npm run demo
 
 Open http://127.0.0.1:5173, choose "Use the simulated trip", then press Enter in the terminal to move the clock. `npm run demo -- --auto 12` moves it every 12 seconds. Nothing leaves your computer. Trains and places are invented.
 
+For real trains, copy .env.example to .env, set FOG_SOURCE=railcore, FOG_RAILCORE_KEY and FOG_MAX_PROVIDER_CALLS, then run `npm run live`. Planning and following one trip used 8 calls in our check, and the backend spends more while it monitors. It stops at the cap.
+
 ## Start
 
 Use Node 24.16 and npm 11 from the project root. On Windows use npm.cmd if script execution is restricted.

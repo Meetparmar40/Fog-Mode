@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { Watch, type Notice } from '../../contracts/index.ts'
 import {
   arrivalChange, bestInterchange, boardable, changes, clock, clockFrom, clue, degraded, duration, facts, focus,
-  interchanges, leavable, legField, message, minuteOf, pendingReview, settingsText, standing, strip, timeOf, unseen, verdict, worstFirst,
+  interchanges, leavable, legField, message, minuteOf, pendingReview, settingsText, standing, strip, timeOf, timetableOnly, unseen, verdict, worstFirst,
 } from '../../src/web/view.ts'
 import { createRuntime, MemoryStore } from '../../src/runtime/index.ts'
 import { follow, frames, incident } from '../runtime/scenario.ts'
@@ -121,6 +121,11 @@ test('timetable-only trips say so instead of borrowing live confidence', async (
   assert.equal(shown.headline, 'No live reports yet')
   assert.match(shown.detail, /On the timetable you have 18 min to spare/)
   assert.ok(facts(w.view).every(f => f.report === 'No live report' && f.quiet))
+  assert.ok(timetableOnly(focus(w.view)!))
+  assert.ok(!timetableOnly(focus(at(3).view)!))
+  // Seen on real trains the day before departure: nothing was out of date, there was no report at all.
+  w.view.runs[0]!.warnings.push('Missing or older report ignored')
+  assert.ok(!facts(w.view)[0]!.notes.some(n => /out-of-date/.test(n)))
 })
 
 test('the strip is to scale, in bounds and continuous in every frame', () => {

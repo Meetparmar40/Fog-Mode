@@ -77,7 +77,7 @@ export interface Verdict { tone: Tone, headline: string, detail: string, foggy: 
 export interface Context { inbox?: readonly Notice[], state?: Watch['state'], silentMin?: number }
 
 const unreported = (run: Run) => run.reportedAt === null
-const timetableOnly = (c: Change) => unreported(c.inbound) && unreported(c.outbound) &&
+export const timetableOnly = (c: Change) => unreported(c.inbound) && unreported(c.outbound) &&
   c.exit.arrival!.basis === 'scheduled' && c.board.departure!.basis === 'scheduled'
 const minutesSince = (from: string, to: string) =>
   Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / minute))
@@ -277,6 +277,8 @@ export function facts(view: Result): Fact[] {
     for (const warning of run.warnings) {
       // Once the passenger is off, what the train does next is not their problem.
       if (aheadClue.test(warning) || warning.startsWith('Live response rejected') || (arrived && warning === 'Overdue observation')) continue
+      // Before a train sets off there is no report to be out of date.
+      if (age === null && warning === 'Missing or older report ignored') continue
       const text = warning in translated ? translated[warning] : warning
       if (text && !notes.includes(text)) notes.push(text)
     }

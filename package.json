@@ -12,6 +12,7 @@
     "dev": "tsc --noEmit --watch",
     "web": "vite --config src/web/vite.config.ts",
     "web:build": "vite build --config src/web/vite.config.ts",
+    "live": "node tools/live.mjs",
     "demo": "node tests/web/demo.ts",
     "test:ui": "node --test tests/web/ui.ts",
     "demo:aws": "node tests/aws/demo.ts",
