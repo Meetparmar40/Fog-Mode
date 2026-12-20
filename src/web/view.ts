@@ -236,6 +236,11 @@ export function strip(view: Result, c: Change, shown: Verdict, profile: Profile 
   }
 }
 
+// Earlier trains on the same stretch. Shown as a clue while we cannot tell, never as a forecast.
+const aheadClue = /^The two trains ahead /
+export const clue = (view: Result) =>
+  focus(view)?.inbound.warnings.find(w => aheadClue.test(w)) ?? null
+
 export interface Fact { id: string, title: string, report: string, quiet: boolean, notes: string[] }
 const translated: Record<string, string | null> = {
   'No live report': null, 'Stale report': null, 'Aging report': null, 'Evidence conflict': null,
@@ -271,7 +276,7 @@ export function facts(view: Result): Fact[] {
     }
     for (const warning of run.warnings) {
       // Once the passenger is off, what the train does next is not their problem.
-      if (warning.startsWith('Live response rejected') || (arrived && warning === 'Overdue observation')) continue
+      if (aheadClue.test(warning) || warning.startsWith('Live response rejected') || (arrived && warning === 'Overdue observation')) continue
       const text = warning in translated ? translated[warning] : warning
       if (text && !notes.includes(text)) notes.push(text)
     }
@@ -355,4 +360,16 @@ export const bestInterchange = (all: Interchange[]) =>
 export function legField(field: string | null) {
   const m = /^legs(?:\[(\d)\]|\.(\d))(?:\.(\w+))?/.exec(field ?? '')
   return m ? { leg: Number(m[1] ?? m[2]), part: m[3] ?? null } : null
+}
+
+export const timeOf = (min: number) => String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0')
+export function minuteOf(time: string) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)/.exec(time)
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null
+}
+export function settingsText(p: Watch['preferences']) {
+  const what = { info: 'every update', warning: 'warnings and critical alerts', critical: 'critical alerts only' }[p.minimum]
+  if (p.quietStart === p.quietEnd) return 'You\'re interrupted for ' + what + '.'
+  return 'You\'re interrupted for ' + what + '. Quiet from ' + timeOf(p.quietStart) + ' until ' + timeOf(p.quietEnd) +
+    (p.criticalBypass ? ', except for critical alerts.' : ', with no exceptions.')
 }

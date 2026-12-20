@@ -4,6 +4,11 @@ import { ist, scheduled, snapshot } from './snapshot.ts'
 const date = '2026-12-20'
 const at = (clock: string) => date + 'T' + clock + ':00+05:30'
 const clocks = ['10:00', '10:06', '10:08', '10:24', '10:36', '10:38', '10:40', '10:44']
+// Two fictional trains that crossed W to X earlier this morning.
+const ahead = [['90011', 50, '09:35'], ['90013', 52, '10:07']]
+  .map(([number, tookMin, cleared]) => ({
+    runId: number + '@' + date, afterSeq: 2, bookedMin: 30, tookMin: Number(tookMin), clearedAt: at(String(cleared)),
+  }))
 const stations = ['ORG', 'W', 'X', 'Y', 'END'].map(code => ({ code, name: 'Fictional ' + code, aliases: [] }))
 
 export function replay({ now, frame }: Tick) {
@@ -38,7 +43,7 @@ export function replay({ now, frame }: Tick) {
       lastPassedSeq: running ? 2 : null, movement: running ? (revised ? 'atHalt' : 'moving') : 'unknown',
       warnings: revised && number === '90002' ? ['Confirmed fictional rescheduling'] : [],
     }
-    return { run, stations, delay: null }
+    return { run, stations, delay: null, ...(number === '90001' ? { ahead } : {}) }
   }
 
   return snapshot(now, 'synthetic', 'incident-v1-' + (frame ?? 'timetable'), [

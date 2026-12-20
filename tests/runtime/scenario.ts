@@ -2,10 +2,10 @@
 import { Kind, type RequestFor, type Tick } from '../../contracts/index.ts'
 import { createSource, assess } from '../../src/rail/index.ts'
 import { plan } from '../../src/planner/index.ts'
+import { frames } from '../../src/runtime/replay.ts'
 
-const at = (time: string) => '2026-12-20T' + time + ':00+05:30'
-export const frames: Tick[] = ['10:00', '10:06', '10:08', '10:24', '10:36', '10:38', '10:40', '10:44']
-  .map((time, frame) => ({ now: at(time), frame }))
+export { frames }
+
 const runId = (i: number) => '9000' + i + '@2026-12-20'
 export const follow: RequestFor<'follow'> = {
   commandId: '00000000-0000-4000-8000-000000000001',

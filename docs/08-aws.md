@@ -1,5 +1,7 @@
 # AWS and operations
 
+**Delivered.** infra/template.yaml, src/runtime/dynamo.ts and src/runtime/aws.ts run locally with SAM and DynamoDB Local, see infra/README.md. Differences from the plan below: no SNS topic, because only in-app alerts exist, and arm64 by default with x86_64 as a parameter. Records are stored as JSON with keys, version, due and expiry as attributes. New dependencies, all Apache-2.0 or MIT: @aws-sdk/client-dynamodb and @aws-sdk/lib-dynamodb 3.1194.0 for conditional transactions, esbuild 0.27.2 (already installed through Vite) to bundle. Hand-signed HTTP calls were the alternative and would have meant maintaining request signing ourselves. The web page does not load them. Cloud deployment is untested.
+
 Local first, no account or paid calls required for the recording. Use actual [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/using-sam-cli-local-start-api.html) for the API and [local invoke](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/using-sam-cli-local-invoke.html) for the same watch worker, both against one [DynamoDB Local](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.html) instance. No claim of deployed services. Vite serves UI on loopback with /v1 proxy. No public web hosting needed. No cloud deployment in this foundation.
 
 ## Target stack and cost envelope

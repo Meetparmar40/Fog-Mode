@@ -3,12 +3,13 @@ import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { Watch, type Notice } from '../../contracts/index.ts'
 import {
-  arrivalChange, bestInterchange, boardable, changes, clock, clockFrom, degraded, duration, facts, focus,
-  interchanges, leavable, legField, message, pendingReview, standing, strip, unseen, verdict, worstFirst,
+  arrivalChange, bestInterchange, boardable, changes, clock, clockFrom, clue, degraded, duration, facts, focus,
+  interchanges, leavable, legField, message, minuteOf, pendingReview, settingsText, standing, strip, timeOf, unseen, verdict, worstFirst,
 } from '../../src/web/view.ts'
 import { createRuntime, MemoryStore } from '../../src/runtime/index.ts'
 import { follow, frames, incident } from '../runtime/scenario.ts'
-import { dress, startReplay } from './replay.ts'
+import { dress } from '../../src/runtime/replay.ts'
+import { startReplay } from './replay.ts'
 
 // Payloads come from the real source, assessor, planner and alert engine, not hand-written JSON.
 const legs = follow.legs
@@ -263,4 +264,21 @@ test('a late second train is named as late', () => {
   const w = at(5)
   w.inbox = []
   assert.match(say(w).detail, /Train 90002 leaves 10 min late, at 11:05/)
+})
+
+test('the trains-ahead clue appears once, and only with the unknown answer', () => {
+  assert.deepEqual(story.map(w => !!clue(w.view)), story.map((_, i) => i === 3))
+  assert.equal(clue(at(3).view), 'The two trains ahead lost 20 and 22 min on this stretch.')
+  assert.ok(!facts(at(3).view).some(f => f.notes.some(n => /ahead/.test(n))))
+  assert.doesNotMatch(say(at(3)).detail, /ahead/)
+})
+
+test('F9 settings describe themselves and times survive the round trip', () => {
+  for (const min of [0, 59, 360, 1320, 1439]) assert.equal(minuteOf(timeOf(min)), min)
+  for (const bad of ['', '24:00', '9:00', '10:60']) assert.equal(minuteOf(bad), null)
+  const p = follow.preferences
+  assert.equal(settingsText(p), 'You\'re interrupted for warnings and critical alerts.')
+  const quiet = { ...p, minimum: 'critical' as const, quietStart: 1320, quietEnd: 360 }
+  assert.match(settingsText(quiet), /critical alerts only\. Quiet from 22:00 until 06:00, with no exceptions/)
+  assert.match(settingsText({ ...quiet, criticalBypass: true }), /except for critical alerts/)
 })

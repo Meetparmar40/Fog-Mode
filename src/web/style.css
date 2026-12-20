@@ -76,6 +76,8 @@ form .hint { margin-top: .75rem; }
 .icon { width: 1.5rem; height: 1.5rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 .preview { background: #fff; color: var(--ink); border-radius: 1rem; padding: 0 .75rem; font-size: .875rem; line-height: 1.5rem; }
 .detail { margin-top: .5rem; max-width: 56ch; }
+.clue { margin-top: .75rem; padding-left: .75rem; border-left: 4px solid #fff; max-width: 56ch; font-weight: 600; }
+.clue span { font-weight: 400; }
 .as-of { margin-top: .5rem; font-size: .875rem; }
 
 /* The interchange, drawn to scale */
@@ -115,10 +117,16 @@ form .hint { margin-top: .75rem; }
 .more { display: block; font-size: .875rem; line-height: 1.25rem; }
 .banner button { flex: none; border-color: #fff; }
 .next.open { border-left: 4px solid var(--link); padding-left: 1rem; }
-.next summary { display: flex; align-items: center; font-weight: 650; cursor: pointer; color: var(--link); text-decoration: underline; text-underline-offset: .2em; }
+.next summary, .settings summary { display: flex; align-items: center; font-weight: 650; cursor: pointer; color: var(--link); text-decoration: underline; text-underline-offset: .2em; }
 .times { font-size: 1.5rem; line-height: 2rem; font-weight: 750; }
 .times span { font-size: 1rem; font-weight: 400; }
 .backup { display: grid; gap: .125rem; margin-top: .25rem; }
+.settings { margin-top: 1.25rem; }
+.settings form { display: grid; gap: .75rem; max-width: 24rem; padding-top: .75rem; }
+.settings form .hint, .settings form .field-error { margin: 0; }
+.settings button { justify-self: start; }
+.tick { display: flex; align-items: center; gap: .75rem; font-size: 1rem; font-weight: 400; min-height: 2.75rem; }
+.tick input { width: 1.375rem; min-height: 1.375rem; height: 1.375rem; margin: 0; flex: none; accent-color: var(--link); }
 .facts li { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding-block: .875rem; border-bottom: 1px solid var(--line); }
 .report { font-weight: 600; color: var(--safe); }
 .report.quiet { color: var(--high); }

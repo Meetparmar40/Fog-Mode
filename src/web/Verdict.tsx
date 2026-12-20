@@ -1,5 +1,5 @@
 import type { Result, Watch } from '../../contracts/index.ts'
-import { focus, strip, type Tone, type Verdict } from './view.ts'
+import { clue, focus, strip, type Tone, type Verdict } from './view.ts'
 
 const icons: Record<Tone, string> = {
   safe: 'M5 12.5l4.5 4.5L19 7.5', watch: 'M12 6v7M12 17.5v.5',
@@ -19,6 +19,7 @@ export function Icon({ tone }: { tone: Tone }) {
 interface Props { view: Result, shown: Verdict, profile: Watch['profile'] | null, asOf?: string | null, preview?: string | null }
 export function VerdictPanel({ view, shown, profile, asOf, preview }: Props) {
   const change = focus(view)
+  const hint = shown.foggy ? clue(view) : null
   const s = change && change.assessment.band !== 'missed' ? strip(view, change, shown, profile) : null
   return (
     <section className={'verdict ' + shown.tone} aria-label="Your change">
@@ -27,6 +28,7 @@ export function VerdictPanel({ view, shown, profile, asOf, preview }: Props) {
         <h1 id="headline">{shown.headline}</h1>
         <p className="status"><Icon tone={shown.tone} />{words[shown.tone]}{preview && <span className="preview">{preview}</span>}</p>
         <p className="detail">{shown.detail}</p>
+        {hint && <p className="clue">{hint} <span>That's a clue, not a forecast.</span></p>}
         {asOf && <p className="as-of">{asOf}</p>}
       </div>
       {s && (

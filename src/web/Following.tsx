@@ -6,6 +6,7 @@ import {
   arrivalChange, clock, clockFrom, facts, message, number, pendingReview, standing, focus, station, unseen, verdict, worstFirst,
 } from './view.ts'
 import { Stepper, VerdictPanel } from './Verdict.tsx'
+import { Settings } from './Settings.tsx'
 import { Stops } from './Stops.tsx'
 
 interface Props {
@@ -162,6 +163,8 @@ export function Following({ watch, offline, silentMin, seen, onSeen, onWatch, re
               })}
             </ol>
           </section>
+          {active && <Settings key={JSON.stringify(watch.preferences)} preferences={watch.preferences} busy={busy || offline}
+            onSave={preferences => edit({ action: 'update', preferences, profile: watch.profile })} />}
           <div className="end">
             {active && !stopping && <button type="button" className="secondary" disabled={offline} onClick={() => setStopping(true)}>Stop following</button>}
             {active && stopping && (

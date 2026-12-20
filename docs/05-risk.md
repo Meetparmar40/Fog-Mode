@@ -17,6 +17,10 @@ Use the previous actual call, next scheduled halt (skip passes), consecutive tim
 
 If reliable remaining distance to the **halt** and a defensible upper speed limit exist, lower bound travel by distance divided by that limit. Never substitute instantaneous speed or distance to a pass. For a possible hold project “if moving again now” at now + max(physical lower bound, scheduled segment running minutes × remaining fraction), using validated progress. Without progress use last coherent ETA clamped to now as a weak floor only, no point forecast if none. Show +10 and +30 minute further hold scenarios, upper bound unknown. Apply excess over timetable downstream preserving minimum running and dwell times, no invented catch-up. Recompute when motion resumes. For 40 scheduled minutes, half left at 10:10 and no stronger bound, earliest planning scenario 10:30, then 10:40/11:00. A 10:55 departure with 17 required has +8/−2/−22. Trigger uncertainty and a precaution near deadline even with open bounds (06). If silent, skip motion inference and show last report plus timetable only.
 
+## Trains ahead
+
+While a running train is stale, src/rail/ahead.ts may add one warning naming the minutes the last two trains lost between the same two calls. Both must have finished the stretch within the past 120 minutes. Fewer than two gives nothing. It never feeds a time, band, margin or probability. Evidence that it helps is thin, so it is shown as a clue. Only the fictional incident supplies passages today. The live adapter does not.
+
 ## Probability gate
 
 Estimate P(arrival + transfer + reserve ≤ departure | both trains serve the change, observations at decision time). This is operational feasibility, not passenger boarding. Cancellations handled separately. Return null and reason for stale/hold, unknown platform, weak sample, mismatched context or no licensed evidence. A risk label is never mapped to an arbitrary percentage. No journey probability for MVP. Shared weather, previous boarding and a middle train linking two changes violate independence. Future joint replay could count complete successes on coherent same-day trajectories including cancellations.

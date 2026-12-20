@@ -1,9 +1,10 @@
 import { World, type Run, type Station } from '../../contracts/index.ts'
 import { withMotion, type Motion } from './motion.ts'
+import { trainsAhead, type Passage } from './ahead.ts'
 import { freshness, ist, minute, resolveEvent, type EventTime } from './timing.ts'
 
 export { ist, minute, type EventTime }
-export type Evidence = { run: Run, stations: Station[], delay: number | null, motion?: Motion }
+export type Evidence = { run: Run, stations: Station[], delay: number | null, motion?: Motion, ahead?: Passage[] }
 
 export function scheduled(time: string): EventTime {
   return {
@@ -21,6 +22,8 @@ function project(row: Evidence, now: number): Run {
   if (age === 'invalid') warnings.add('Invalid future report')
   if (age === 'stale') warnings.add('Stale report')
   if (age === 'aging') warnings.add('Aging report')
+  const clue = trainsAhead(run, row.ahead ?? [], now)
+  if (clue) warnings.add(clue)
   const calls = run.calls.map(c => {
     const arrival = resolveEvent(run, c, 'arrival', now, row.delay)
     const departure = resolveEvent(run, c, 'departure', now, row.delay)

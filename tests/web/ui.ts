@@ -59,12 +59,12 @@ const shot = async (page: Page, name: string) => {
 // Measured on the rendered page: overflow, target size, names, headings and contrast of every visible text node.
 const audit = `(() => {
   const bad = []
-  const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' }
+  const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.checkVisibility({ visibilityProperty: true }) }
   const wide = document.documentElement.scrollWidth - innerWidth
   if (wide > 0) bad.push('page scrolls sideways by ' + wide)
   for (const e of document.querySelectorAll('button,input,select,summary')) {
     if (!visible(e)) continue
-    const r = e.getBoundingClientRect()
+    const r = (e.type === 'checkbox' ? e.closest('label') : e).getBoundingClientRect()
     if (r.height < 43.9 || r.width < 43.9) bad.push('small target ' + e.outerHTML.slice(0, 80))
     if (!(e.getAttribute('aria-label') || e.innerText || e.labels?.length)) bad.push('unnamed ' + e.outerHTML.slice(0, 80))
   }
@@ -123,6 +123,7 @@ test('F2 F6 F7 the whole incident, from form to all-clear, at phone and desktop 
     assert.ok(body.includes('Simulated trip'))
     assert.doesNotMatch(body, /@2026|\bKPJ\b|undefined|NaN|null|Infinity/)
     if (i === 3) assert.doesNotMatch(await page.run<string>('document.querySelector(".verdict").innerText'), /spare/)
+    assert.equal(body.includes('lost 20 and 22 min on this stretch. That\'s a clue, not a forecast.'), i === 3)
     if (i === 4) {
       assert.equal(await page.run('document.querySelector(".banner").getAttribute("role")'), 'alert')
       assert.match(body, /90003[\s\S]*11:40 to 13:33[\s\S]*53 min later/)
@@ -178,6 +179,32 @@ test('F4 extra walking time previews, cancels and saves', async t => {
   await page.cdp('Page.reload')
   await page.see('Only 4 min to spare')
   assert.equal(await page.run('document.querySelector("output").innerText'), '5 min')
+  assert.deepEqual(page.problems, [])
+})
+
+test('F9 quiet hours silence warnings, let critical alerts through and keep the history', async t => {
+  const { page, replay } = await site(t)
+  await follow(page)
+  const set = (label: string, value: string) => page.run(`(() => {
+    const e = [...document.querySelectorAll('.settings label')].find(l => l.innerText.trim().startsWith(${JSON.stringify(label)})).querySelector('input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(value)})
+    e.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  await page.click('Alert settings')
+  await page.run('document.querySelector(".tick input").click()')
+  await set('From', '09:00')
+  await set('Until', '09:00')
+  await page.see('Choose two different times.')
+  await check(page, 'settings error')
+  await set('Until', '12:00')
+  await check(page, 'settings')
+  await shot(page, 'settings')
+  await page.click('Save alert settings')
+  await page.until('document.body.textContent.includes("Quiet from 09:00 until 12:00, except for critical alerts.")', 'saved settings')
+  for (let i = 0; i < 3; i++) await replay.advance()
+  await page.see('No update from train 90001 for 16 min')
+  assert.equal(await page.run('document.querySelector(".banner")'), null)
+  await replay.advance()
+  await page.until('document.querySelector(".banner.critical")', 'critical banner')
   assert.deepEqual(page.problems, [])
 })
 

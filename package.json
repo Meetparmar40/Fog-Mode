@@ -14,13 +14,17 @@
     "web:build": "vite build --config src/web/vite.config.ts",
     "demo": "node tests/web/demo.ts",
     "test:ui": "node --test tests/web/ui.ts",
+    "demo:aws": "node tests/aws/demo.ts",
+    "test:aws": "node --test tests/aws/aws.ts",
     "lint": "eslint eslint.config.js \"{contracts,src,tests,tools}/**/*.{ts,tsx,js,mjs}\"",
     "format": "eslint eslint.config.js \"{contracts,src,tests,tools}/**/*.{ts,tsx,js,mjs}\" --fix",
     "format:check": "eslint eslint.config.js \"{contracts,src,tests,tools}/**/*.{ts,tsx,js,mjs}\" --max-warnings=0 && node tools/whitespace.mjs",
-    "test": "node --test --test-isolation=none \"tests/**/*.test.ts\"",
+    "test": "node --test \"tests/**/*.test.ts\"",
     "check": "npm run build && npm run format:check && npm test"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "3.1194.0",
+    "@aws-sdk/lib-dynamodb": "3.1194.0",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "zod": "4.3.6"
@@ -30,6 +34,7 @@
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.2",
     "@typescript-eslint/parser": "8.42.0",
+    "esbuild": "0.27.2",
     "eslint": "9.35.0",
     "typescript": "5.9.3",
     "vite": "7.3.1"

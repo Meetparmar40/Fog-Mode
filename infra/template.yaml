@@ -1,0 +1,133 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fog Mode. Simulated trip only. Review docs/08-aws.md before any cloud deployment.
+
+Parameters:
+  DynamoEndpoint:
+    Type: String
+    Default: ''
+    Description: Local DynamoDB address. Leave empty in the cloud.
+  AllowedOrigin:
+    Type: String
+    Default: http://127.0.0.1:5173
+    Description: The one page allowed to call the API.
+  Architecture:
+    Type: String
+    Default: arm64
+    AllowedValues: [arm64, x86_64]
+  TimerState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: Keep off until a rehearsal, because the timer is the main running cost.
+
+Globals:
+  Function:
+    Runtime: nodejs24.x
+    Architectures: [!Ref Architecture]
+    MemorySize: 512
+    LoggingConfig:
+      LogFormat: JSON
+    Environment:
+      Variables:
+        FOG_SOURCE: synthetic
+        FOG_TABLE: !Ref Table
+        FOG_DYNAMODB_ENDPOINT: !Ref DynamoEndpoint
+        FOG_ORIGINS: !Ref AllowedOrigin
+
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+        - { AttributeName: dueKind, AttributeType: S }
+        - { AttributeName: dueAt, AttributeType: N }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        - IndexName: Due
+          KeySchema:
+            - { AttributeName: dueKind, KeyType: HASH }
+            - { AttributeName: dueAt, KeyType: RANGE }
+          Projection: { ProjectionType: KEYS_ONLY }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # Signed developer requests only. A public page needs sign-in and per-owner checks first.
+      Auth:
+        EnableIamAuthorizer: true
+        DefaultAuthorizer: AWS_IAM
+      CorsConfiguration:
+        AllowOrigins: [!Ref AllowedOrigin]
+        AllowMethods: [GET, POST]
+        AllowHeaders: [content-type]
+      DefaultRouteSettings: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 }
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/
+      Handler: aws.api
+      Timeout: 8
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:ConditionCheckItem]
+              Resource: !GetAtt Table.Arn
+      Events:
+        Stations: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: /v1/stations } }
+        Run: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: /v1/run } }
+        Plan: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: /v1/plan } }
+        Follow: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: /v1/follow } }
+        Watch: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: /v1/watch } }
+        Edit: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: /v1/edit } }
+
+  WatchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/
+      Handler: aws.watch
+      Timeout: 20
+      EventInvokeConfig: { MaximumRetryAttempts: 0 }
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:ConditionCheckItem]
+              Resource: !GetAtt Table.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: [!GetAtt Table.Arn, !Sub '${Table.Arn}/index/Due']
+      Events:
+        EveryMinute:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(1 minute)
+            State: !Ref TimerState
+            FlexibleTimeWindow: { Mode: 'OFF' }
+            RetryPolicy: { MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 120 }
+
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties: { LogGroupName: !Sub '/aws/lambda/${ApiFunction}', RetentionInDays: 3 }
+  WatchLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties: { LogGroupName: !Sub '/aws/lambda/${WatchFunction}', RetentionInDays: 3 }
+
+Outputs:
+  ApiUrl: { Value: !GetAtt Api.ApiEndpoint }
+  TableName: { Value: !Ref Table }
+  WatchFunctionName: { Value: !Ref WatchFunction }
