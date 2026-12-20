@@ -2,7 +2,7 @@
 
 template.yaml describes the HTTP API, two Lambda functions, the DynamoDB table and a one-minute schedule that is off by default. It has been run locally with the SAM CLI and DynamoDB Local. **Nothing has been deployed.**
 
-You need Docker (or Colima) and the [SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html). No AWS account. The scripts pass fake credentials, hide your real AWS profile from every child process and refuse a cloud table address.
+You need Docker (or Colima) and the [SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html). No AWS account. Step-by-step instructions are in [the setup guide](../docs/00-setup.md). The scripts pass fake credentials, hide your real AWS profile from every child process and refuse a cloud table address.
 
 ~~~sh
 npm run demo:aws   # the page at http://127.0.0.1:5173, served by Lambda containers

@@ -4,32 +4,28 @@ A Winter Hacks project for Indian Railways connections. When reports go quiet, s
 
 **Working local prototype.** The rail, planner, runtime and web modules run together on a simulated trip. Live RailCore data is opt-in, see [the runtime guide](src/runtime/README.md). The same trip runs on local AWS Lambda containers and DynamoDB Local, see [infra](infra/README.md). Nothing is deployed, and no credentials or passenger data are included.
 
-## See it
+## Quick start
+
+You need Node 24.16 and npm 11.
 
 ~~~sh
+git clone https://github.com/Meetparmar40/Fog-Mode.git
+cd Fog-Mode
 npm ci --ignore-scripts
 npm run demo
 ~~~
 
-Open http://127.0.0.1:5173, choose "Use the simulated trip", then press Enter in the terminal to move the clock. `npm run demo -- --auto 12` moves it every 12 seconds. Nothing leaves your computer. Trains and places are invented.
+Open http://127.0.0.1:5173, choose "Use the simulated trip", find the trains and follow the trip. Then press Enter in the terminal to move the clock. Trains and places are invented, and no key or account is needed.
 
-For real trains, copy .env.example to .env, set FOG_SOURCE=railcore, FOG_RAILCORE_KEY and FOG_MAX_PROVIDER_CALLS, then run `npm run live`. Planning and following one trip used 8 calls in our check, and the backend spends more while it monitors. It stops at the cap.
+**[Full setup guide](docs/00-setup.md)**: Windows and macOS steps, the AWS demo, real trains with a RailCore key, tests and common problems.
 
-## Start
+For frontend-specific workflows, module boundaries, UI testing and accessibility checks, see the **[frontend setup and development guide](docs/11-frontend-setup.md)**.
 
-Use Node 24.16 and npm 11 from the project root. On Windows use npm.cmd if script execution is restricted.
-
-~~~sh
-npm ci --ignore-scripts
-npm run check
-~~~
-
-The baseline was checked against the available offline npm cache on Windows. ESLint 9 is deprecated. Review supported tooling and dependency advisories online before any public deployment. The install skips dependency lifecycle scripts. The baseline needs none. No environment file required. npm run build compiles contracts and tests to dist. npm run lint checks boundaries and style, npm run format applies ESLint fixes, npm run format:check checks style and whitespace, npm test runs Node contract tests. npm run dev starts type checking in watch mode. npm run web serves the page on port 5173 against a backend on FOG_PORT (default 3000), and npm run web:build writes it to dist/web. npm run test:ui uses the page in an installed Chrome, set FOG_CHROME if it is somewhere unusual. npm run test:aws and npm run demo:aws need Docker and the SAM CLI. Keep local settings out of Git.
-
-Read the [repository guidance](AGENTS.md) before making changes.
+Run `npm run check` before every push, and read the [repository guidance](AGENTS.md) before making changes. ESLint 9 is deprecated, so review tooling and advisories before any public deployment.
 
 ## Specification map
 
+0. [Setup](docs/00-setup.md)
 1. [Product scope, personas and acceptance ledger](docs/01-product.md)
 2. [Rules, data sources, licensing and experiment](docs/02-evidence.md)
 3. [System, protocol, persistence and failure handling](docs/03-system.md) and [authoritative schemas](contracts/index.ts)
@@ -40,5 +36,6 @@ Read the [repository guidance](AGENTS.md) before making changes.
 8. [Local AWS demonstration, cost and optional deployment](docs/08-aws.md)
 9. [Testing, integration, demo script and unresolved issues](docs/09-delivery.md)
 10. [Submission draft and recording plan](docs/10-submission.md)
+11. [Frontend setup and development](docs/11-frontend-setup.md)
 
 Start with the fictional incident. Review licensing before using any real data. Record actual SAM execution for judging. Credit AI tools and dependencies in the writeup. The team controls publication and licensing.
