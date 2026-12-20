@@ -10,13 +10,13 @@ Fog Mode is a React single-page application served by Vite. It helps a passenger
 
 Implemented screens and behavior:
 
-- **Trip setup:** enter two train numbers and their origin dates, find the dated runs, choose where to board, change and alight, and review the transfer before following it.
-- **Transfer assessment:** show the server's assessment, evidence time and transfer strip; preview extra walking time before following.
-- **Following:** refresh the saved watch, show its current verdict and evidence, list alerts, inspect each train's stops, change extra walking time and alert preferences, or stop following.
-- **Uncertainty and recovery guidance:** do not turn a silent or stale train into a reassuring answer; show a potential next train when the server provides one, with arrival-time comparison and a ticket-check reminder.
-- **Responsive and keyboard behavior:** native form controls, visible focus, live status messages, a modal stop list and layouts tested at narrow and desktop widths.
+- **Plan (default):** station-to-station route search (`GET /v1/stations`, `POST /v1/plan` mode `search`) with combobox autocomplete, swap endpoints, IST boarding day, max changes (0–2), sort, earliest/fewest badges, fare coverage (`Fare unknown` when null), coverage warnings, and expandable route details with extra walking and boarding reserve controls.
+- **Enter my trains & Look up a train:** manual 1–3 train entry (`mode: 'manual'`) including direct trips and the simulated 90001 → 90002 incident, plus standalone run lookup (`GET /v1/run`).
+- **Following:** transfer verdict, scale timeline strip, evidence and report ages, extra walking and boarding reserve edits, **Compare alternatives** (`mode: 'station'` and `mode: 'aboard'`), safe replacement preserving both watch IDs on stop failure, expandable journey/probability breakdown, stop list modal, and stop confirmation.
+- **Inbox & alert settings:** date-grouped alert history with unread badge and delivery status, severity floor, quiet hours with critical bypass, per-kind alert toggles, and email opt-in status.
+- **Responsive and keyboard behavior:** bottom tab bar on mobile, left rail at 768px+, 40/60 split at 1024px+, native form controls, visible focus, live status messages, and layouts tested at narrow and desktop widths.
 
-The interface is intentionally smaller than the full F1–F9 scope. In particular, it does not yet provide station-based route discovery, fare comparison, three-train entry, probabilities, user-confirmed progress and aboard recovery, email delivery, or a full tabbed navigation model. See the “Delivered first version” and “Not built” sections of [07-experience.md](./07-experience.md) before treating a designed flow as an implemented one.
+Backend-gated limits are surfaced honestly in the UI rather than mocked: `discovery.ts` currently searches direct and one-change routes only, `mode: 'aboard'` returns a not-implemented warning, live RailCore search only checks direct trains plus up to two `FOG_INTERCHANGES` hubs, fare quotes are empty, catch probabilities return `null` with an unavailable reason, and email delivery requires a configured publisher. See [07-experience.md](./07-experience.md) for the full delivery summary.
 
 ## Prerequisites
 
@@ -66,14 +66,33 @@ On PowerShell, set the environment variable with `$env:FOG_PORT = '3010'` in tha
 
 ### Optional: live RailCore data
 
-`npm run live` starts the local runtime and Vite together. It requires the separately configured, ignored `.env` file and a RailCore key. Every provider request can consume quota, and following a live trip continues to consume requests while it is monitored.
+`npm run live` starts the local runtime (port `3000`) and Vite (port `5173`) together. It requires the separately configured, ignored `.env` file and a RailCore key. Follow these steps carefully:
 
-Do not put a provider key in a `VITE_*` variable, frontend source, browser storage, URL, screenshot or commit: Vite variables are delivered to browser code. Do not inspect or copy an existing `.env` to prepare a guide or example. Follow [00-setup.md](./00-setup.md) and [the runtime configuration guide](../src/runtime/README.md) to create and manage local configuration yourself. Use the synthetic demo for ordinary UI work and tests.
+1. Stop any running `npm run demo` server first (`q` then Enter in that terminal) so port `5173` is free.
+2. Copy `.env.example` to `.env` if you have not already, and configure `FOG_SOURCE=railcore`, `FOG_RAILCORE_KEY`, and `FOG_MAX_PROVIDER_CALLS` (integer `1–400`, rolling 31-day cap across all calls on this machine). Optionally set `FOG_INTERCHANGES` (up to two station codes, comma-separated) to let live route search check 1-change hub connections in addition to direct trains.
+3. Run:
+
+```sh
+npm run live
+```
+
+4. Open [http://127.0.0.1:5173](http://127.0.0.1:5173). Every station search, route search, train lookup, and followed-trip refresh can consume quota. The local ledger is stored in `src/runtime/.local/provider-budget.sqlite` (git-ignored, integer timestamps only — no keys or raw data). When the rolling cap is reached, the backend returns `HTTP 429 LIMIT` and the UI displays the retry window in minutes, hours, or days.
+
+> **Security:** Do not put a provider key in a `VITE_*` variable, frontend source, browser storage, URL, screenshot or commit: Vite variables are delivered to browser code. Do not inspect or copy an existing `.env` to prepare a guide or example. Follow [00-setup.md](./00-setup.md) and [the runtime configuration guide](../src/runtime/README.md) to create and manage local configuration yourself. Use the synthetic demo for ordinary UI work and tests.
+
+### Switching between Demo and Live
+
+|Mode|Command|Stations available|Uses quota?|
+|---|---|---|---|
+|Simulated demo|`npm run demo` (or `-- --auto 12`)|`SNW`, `BKR`, `KPJ`, `TLN`, `MDV` on `2026-12-20` only|No|
+|Live RailCore|`npm run live`|Real Indian Railways stations via RailCore|Yes|
+
+In demo mode, typing real station names such as `pune` returns no matches because `"source": "synthetic"` only contains the 5 fictional stations. At demo frame 0 (`10:00`), train `90001` has already departed `SNW` (`09:00`), so use **Try simulated search (KPJ → MDV)** for station discovery or **Enter my trains → Use the simulated trip** for the full `90001 → 90002` delay incident.
 
 ## How requests and state flow
 
 ```text
-React screen
+React screen (Plan / Following / Inbox)
   -> src/web/api.ts and src/web/client.ts
   -> typed /v1 request through Vite's local proxy
   -> src/runtime orchestration
@@ -81,31 +100,51 @@ React screen
   -> schema-validated reply rendered by React
 ```
 
-The client uses the public operations declared in [contracts/index.ts](../contracts/index.ts). `api.ts` derives input and reply types from those operation definitions, validates successful replies and turns typed `Problem` errors into passenger-facing messages. GET reads may be attempted once more after a network failure; writes are not blindly retried. A write command keeps its command ID so a user retry can be idempotent.
+The client uses the public operations declared in [contracts/index.ts](../contracts/index.ts). `api.ts` derives input and reply types from those operation definitions, validates successful replies and turns typed `Problem` errors into passenger-facing messages (including formatting long `429 LIMIT` retry windows in minutes, hours, or days). GET reads may be attempted once more after a network failure; writes are not blindly retried. A write command keeps its command ID so a user retry can be idempotent.
 
-`App.tsx` restores the saved watch ID and polls it every 30 seconds in normal mode, or every 1.5 seconds in the simulated demo. It also checks again when the page becomes visible or connectivity returns. A late reply cannot replace a newer watch revision. If the connection drops, the last rendered view stays visible and the page marks it as offline; after 15 minutes without contact it withdraws a reassuring verdict.
+`App.tsx` restores the saved watch ID and polls it every 30 seconds in normal mode, or every 1.5 seconds in the simulated demo. It also checks again when the page becomes visible or connectivity returns. A late reply cannot replace a newer watch revision. If the connection drops, the last rendered view stays visible and the page marks it as offline; after 15 minutes without contact it withdraws a reassuring verdict. When replacing an active watch, the client creates the new watch first and then stops the old one, keeping both IDs visible with a retry action if stopping the old watch fails.
 
-The browser's local storage contains the watch ID and dismissed-notice ID, not a local copy of trip details. On reload, the client asks the runtime for the watch again. If storage is unavailable or cleared, the page still works but will not restore the trip. Stopping a watch clears these browser keys. The backend and provider have separate storage and retention behavior; see [03-system.md](./03-system.md) and [the runtime guide](../src/runtime/README.md).
+The browser's local storage contains only the opaque watch ID and last-seen alert ID, not a local copy of trip details. On reload, the client asks the runtime for the watch again. If storage is unavailable or cleared, the page still works but will not restore the trip. Stopping a watch clears these browser keys. The backend and provider have separate storage and retention behavior; see [03-system.md](./03-system.md) and [the runtime guide](../src/runtime/README.md).
 
 ## Frontend source map
 
 |File|Responsibility|
 |---|---|
 |[src/web/main.tsx](../src/web/main.tsx)|Mounts the React application.|
-|[src/web/App.tsx](../src/web/App.tsx)|Chooses setup or following view; restores and refreshes the active watch.|
-|[src/web/Setup.tsx](../src/web/Setup.tsx)|Two-run form, run lookup, stop choices, plan preview and follow action.|
-|[src/web/Following.tsx](../src/web/Following.tsx)|Verdict, evidence, alerts, profile edits, settings and stop action.|
-|[src/web/Verdict.tsx](../src/web/Verdict.tsx)|Accessible verdict display, timeline strip and extra-walking-time control.|
+|[src/web/App.tsx](../src/web/App.tsx)|Persistent top strip, responsive Plan / Following / Inbox nav, watch restoration, polling, and safe replacement flow.|
+|[src/web/Plan.tsx](../src/web/Plan.tsx)|Default MakeMyTrip-style hero search card, entry tabs, server-sorted pills, filter chips, results layout, and buffer controls.|
+|[src/web/StationPicker.tsx](../src/web/StationPicker.tsx)|Labelled station combobox using `GET /v1/stations` (250 ms debounce, abort on new input, keyboard navigation).|
+|[src/web/RouteCard.tsx](../src/web/RouteCard.tsx)|Horizontal flight/train-style itinerary card with duration/layover track, risk-colored stop dots, fare status, and actions.|
+|[src/web/RouteDetail.tsx](../src/web/RouteDetail.tsx)|Expandable leg-by-leg and change-by-change breakdown, scheduled vs expected/actual times, platform basis, report ages, reasons, and F5 probability/unavailable note.|
+|[src/web/Setup.tsx](../src/web/Setup.tsx)|Manual 1–3 train entry (`mode: 'manual'`), stop selectors, direct trip support, preview, and follow action.|
+|[src/web/RunLookup.tsx](../src/web/RunLookup.tsx)|Standalone F1 train lookup (`GET /v1/run`) with full call table and unselectable pass/skipped stops.|
+|[src/web/Following.tsx](../src/web/Following.tsx)|Verdict, evidence, alerts, extra-walking and boarding-reserve edits, recovery toggle, settings, and stop confirmation.|
+|[src/web/RecoveryPanel.tsx](../src/web/RecoveryPanel.tsx)|F7/F8 Compare alternatives panel (`mode: 'station'` and honest `mode: 'aboard'` limit display) with pinned baseline.|
+|[src/web/Inbox.tsx](../src/web/Inbox.tsx)|Date-grouped alert history with unread badge count, severity icon+label, delivery status, and historical alert jump.|
+|[src/web/Verdict.tsx](../src/web/Verdict.tsx)|Accessible verdict display, scale timeline strip, and extra-walking / boarding-reserve steppers.|
 |[src/web/Stops.tsx](../src/web/Stops.tsx)|Dialog with the selected train's ordered stop list and times.|
-|[src/web/Settings.tsx](../src/web/Settings.tsx)|Minimum interrupting severity and quiet-hour controls.|
-|[src/web/api.ts](../src/web/api.ts)|Typed transport, response validation, errors and user-readable explanations.|
-|[src/web/client.ts](../src/web/client.ts)|Client instance, demo flag, browser persistence and idempotent command IDs.|
-|[src/web/view.ts](../src/web/view.ts)|Pure presentation text and display helpers. Risk and plan decisions remain server-side.|
-|[src/web/style.css](../src/web/style.css)|Responsive layout, palette, typography, focus and reduced-motion styles.|
-|[src/web/vite.config.ts](../src/web/vite.config.ts)|Loopback-only Vite server, build output and `/v1` proxy.|
-|[tests/web/](../tests/web)|Client, presentation, replay and browser tests.|
+|[src/web/Settings.tsx](../src/web/Settings.tsx)|Severity floor, quiet hours, critical bypass, per-kind alert toggles, and email opt-in status.|
+|[src/web/api.ts](../src/web/api.ts)|Typed transport, response validation, errors, and human-readable explanations (including minute/hour/day `LIMIT` windows).|
+|[src/web/client.ts](../src/web/client.ts)|Client instance, demo flag, browser persistence, and idempotent command IDs.|
+|[src/web/view.ts](../src/web/view.ts)|Pure presentation text and display helpers (`itineraryCard`, `sortMeta`, fares, probabilities, inbox grouping, IST parsing).|
+|[src/web/style.css](../src/web/style.css)|Responsive layout, MakeMyTrip-style hero/cards, WCAG contrast palette, 44 px targets, focus rings, and reduced-motion styles.|
+|[src/web/vite.config.ts](../src/web/vite.config.ts)|Loopback-only Vite server, build output, and `/v1` proxy.|
+|[tests/web/](../tests/web)|Client, presentation, replay, and headless Chrome browser tests.|
 
 The frontend is a Vite application rooted in `src/web`; its build output is `dist/web`. The Vite development server only serves browser assets and forwards `/v1`. It is not a new server-side application and it must not import runtime, AWS, provider or planner internals.
+
+## Current backend gaps surfaced by the UI
+
+The frontend renders backend responses honestly and does not mock missing server capabilities:
+
+|Feature|Current backend status|UI behavior|
+|---|---|---|
+|2-change (3-train) route search (F3)|`src/planner/discovery.ts` implements direct and 1-change only|Shows `Partial coverage` badge and the backend warning|
+|Live multi-change coverage|`src/runtime/coverage.ts` checks direct + up to 2 `FOG_INTERCHANGES` hubs on the requested day|Shows backend coverage warnings|
+|On-board recovery (`mode: 'aboard'`, F8)|`src/planner/index.ts` returns baseline only with a not-implemented warning|Displays the warning and keeps the current plan pinned|
+|Fares / quotes (F3)|`coverage.ts` returns `quotes: []`; fixtures have no quotes|Shows `Fare unknown` (never `₹0`)|
+|Calibrated catch probabilities (F5)|`src/rail/assess.ts` returns `probability: null` with `probabilityNote`|Shows `Unavailable — <probabilityNote>`|
+|Email delivery (F9)|Requires a configured `publish` adapter (SNS/test sink)|Shows `In-app only` (`disabled`) or actual delivery status|
 
 ## Making a frontend change
 
@@ -154,7 +193,9 @@ The automated browser suite provides useful layout and interaction coverage, but
 |`Port 5173 is already in use`|Another Vite/demo process owns the fixed UI port. Stop that process before starting another frontend command.|
 |`EADDRINUSE` on port 3000|Another local backend owns the default API port. Stop it or configure a different `FOG_PORT` for both the backend and Vite proxy.|
 |The demo's replay clock does not advance|Keep the `npm run demo` terminal open and press Enter there. Restart the command to reset the replay.|
-|No train is found in the simulated trip|The sample train numbers are only present in the simulated dataset. Choose **Use the simulated trip** to fill the expected two trains and dates.|
+|No train is found in the simulated trip|The sample train numbers are only present in the simulated dataset. Choose **Enter my trains → Use the simulated trip** to fill the expected two trains and dates.|
+|Real stations like `pune` return no matches|You are running `npm run demo` (`source: "synthetic"`), which only contains `SNW`, `BKR`, `KPJ`, `TLN`, and `MDV`. Stop the demo (`q` + Enter) and run `npm run live`.|
+|"Railway lookups are used up for now. Try again in X days."|The local rolling 31-day cap in `FOG_MAX_PROVIDER_CALLS` was reached (tracked in `src/runtime/.local/provider-budget.sqlite`). If your RailCore plan permits more calls, raise `FOG_MAX_PROVIDER_CALLS` (up to `400`) in `.env` and restart `npm run live`.|
 |`npm run test:ui` cannot find Chrome|Install/use Chrome or set `FOG_CHROME` to its executable path. The browser suite is not part of `npm run check`.|
 |A trip is not restored after reload|The watch is restored by ID from browser storage and the runtime. Check that the backend is still running and that local storage is enabled; otherwise enter the trip again.|
 

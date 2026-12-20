@@ -68,3 +68,19 @@ export function Stepper({ value, onChange, disabled = false }: StepperProps) {
     </div>
   )
 }
+
+export function ReserveStepper({ value, onChange, disabled = false }: StepperProps) {
+  return (
+    <div className="stepper" role="group" aria-labelledby="reserve-label">
+      <div>
+        <p id="reserve-label" className="label">Boarding reserve</p>
+        <p className="hint">Minimum buffer kept before departure (2–20 min).</p>
+      </div>
+      <div className="steps">
+        <button type="button" aria-label="1 minute less boarding reserve" disabled={disabled || value <= 2} onClick={() => onChange(Math.max(2, value - 1))}>−</button>
+        <output aria-live="polite">{value} min</output>
+        <button type="button" aria-label="1 minute more boarding reserve" disabled={disabled || value >= 20} onClick={() => onChange(Math.min(20, value + 1))}>+</button>
+      </div>
+    </div>
+  )
+}

@@ -1,6 +1,6 @@
 // Every word and state rule on screen. Pure, so the replay can test it without a browser.
 // Numbers come from the server. Nothing here computes risk.
-import type { Assessment, Call, Journey, Notice, Result, Run, Watch } from '../../contracts/index.ts'
+import type { Assessment, Call, Journey, Notice, Result, Run, Station, Watch } from '../../contracts/index.ts'
 
 const minute = 60_000
 const ist = (iso: string) => new Date(Date.parse(iso) + 330 * minute).toISOString()
@@ -374,4 +374,230 @@ export function settingsText(p: Watch['preferences']) {
   if (p.quietStart === p.quietEnd) return 'You\'re interrupted for ' + what + '.'
   return 'You\'re interrupted for ' + what + '. Quiet from ' + timeOf(p.quietStart) + ' until ' + timeOf(p.quietEnd) +
     (p.criticalBypass ? ', except for critical alerts.' : ', with no exceptions.')
+}
+
+// Route search, multi-leg detail, fare, probability, recovery and inbox presentation helpers.
+export const todayIst = () => ist(new Date().toISOString()).slice(0, 10)
+
+export function dayOffsetText(iso: string, refIso: string) {
+  const a = Date.parse(day(iso) + 'T00:00:00+05:30')
+  const b = Date.parse(day(refIso) + 'T00:00:00+05:30')
+  const days = Math.round((a - b) / (24 * 60 * minute))
+  if (days === 0) return ''
+  return (days > 0 ? '+' : '') + days + 'd'
+}
+
+export function signedMinutes(min: number) {
+  const rounded = Math.trunc(min)
+  if (rounded === 0) return 'On time'
+  return (rounded > 0 ? '+' : '−') + duration(rounded)
+}
+
+export function formatPaise(paise: number | null) {
+  if (paise === null) return 'Fare unknown'
+  const rupees = paise / 100
+  return '₹' + (Number.isInteger(rupees) ? String(rupees) : rupees.toFixed(2))
+}
+
+export function formatProbability(a: Assessment): { text: string | null, detail: string, simulated: boolean } {
+  const p = a.probability
+  if (!p) return { text: null, detail: a.probabilityNote, simulated: false }
+  const round5 = (v: number) => Math.round(v * 20) * 5
+  return {
+    text: round5(p.estimate) + '% (' + round5(p.lower) + '–' + round5(p.upper) + '%)',
+    detail: 'n=' + p.samples + ' • ' + p.model + (p.simulated ? ' • Simulated estimate' : ''),
+    simulated: p.simulated,
+  }
+}
+
+export type Band = Assessment['band']
+export const bandLabels: Record<Band, { label: string, tone: Tone }> = {
+  safe: { label: 'Safe', tone: 'safe' },
+  watch: { label: 'Watch', tone: 'watch' },
+  high: { label: 'High risk', tone: 'high' },
+  unknown: { label: 'Unknown', tone: 'unknown' },
+  missed: { label: 'Missed', tone: 'high' },
+}
+
+export function changeCountText(legs: number) {
+  const count = Math.max(0, legs - 1)
+  if (count === 0) return 'No changes'
+  return count === 1 ? '1 change' : count + ' changes'
+}
+
+export function journeyChain(j: Journey, view: Pick<Result, 'runs'>) {
+  const parts: string[] = []
+  for (const [i, leg] of j.legs.entries()) {
+    const run = view.runs.find(r => r.id === leg.runId)
+    const from = run?.calls.find(c => c.seq === leg.boardSeq)?.station ?? '?'
+    const to = run?.calls.find(c => c.seq === leg.exitSeq)?.station ?? '?'
+    if (i === 0) parts.push(from)
+    const change = j.changes[i]
+    if (change) parts.push(to + ' · ' + duration(change.gapMin))
+    else parts.push(to)
+  }
+  return parts.join(' ─── ')
+}
+
+export function optionHighlights(options: readonly Journey[]) {
+  if (!options.length) return { fastest: -1, fewestChanges: -1 }
+  let fastest = 0
+  let fewestChanges = 0
+  for (let i = 1; i < options.length; i++) {
+    const curr = options[i]!
+    if (Date.parse(curr.arrive) < Date.parse(options[fastest]!.arrive)) fastest = i
+    if (curr.legs.length < options[fewestChanges]!.legs.length ||
+      (curr.legs.length === options[fewestChanges]!.legs.length &&
+        Date.parse(curr.arrive) < Date.parse(options[fewestChanges]!.arrive))) fewestChanges = i
+  }
+  return { fastest, fewestChanges }
+}
+
+export interface SearchDraft { from: Station | null, to: Station | null, day: string }
+export function validateSearch(draft: SearchDraft): Partial<Record<'from' | 'to' | 'day', string>> {
+  const errors: Partial<Record<'from' | 'to' | 'day', string>> = {}
+  if (!draft.from) errors.from = 'Choose a starting station.'
+  if (!draft.to) errors.to = 'Choose a destination station.'
+  if (draft.from && draft.to && draft.from.code === draft.to.code)
+    errors.to = 'Choose a different destination from the starting station.'
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.day)) errors.day = 'Choose a valid boarding day.'
+  return errors
+}
+
+export function stationLabel(s: Station) {
+  return s.code + ' · ' + s.name
+}
+
+export function reportAgeText(run: Run, now: string) {
+  if (!run.reportedAt) return 'No live report'
+  const age = minutesSince(run.reportedAt, now)
+  return age < 1 ? 'Reported just now' : 'Last report ' + duration(age) + ' ago'
+}
+
+export function platformBasisText(call: Call) {
+  if (!call.platform || call.platformBasis === 'unknown') return 'Platform unknown'
+  const basis = call.platformBasis === 'announced' ? 'announced' : 'expected'
+  return 'P' + call.platform + ' (' + basis + (call.platformChanged ? ', changed' : '') + ')'
+}
+
+export function runElapsedMin(run: Run, boardSeq = run.calls[0]?.seq, exitSeq = run.calls.at(-1)?.seq) {
+  const start = run.calls.find(c => c.seq === boardSeq)?.departure?.scheduled
+  const end = run.calls.find(c => c.seq === exitSeq)?.arrival?.scheduled
+  if (!start || !end) return null
+  const diff = (Date.parse(end) - Date.parse(start)) / minute
+  return Number.isFinite(diff) && diff >= 0 ? Math.floor(diff) : null
+}
+
+export const unreadCount = (inbox: readonly Notice[], seen: string | null, runs: readonly Run[] = []) =>
+  unseen(inbox, seen, runs).length
+
+const deliveryLabels: Record<Notice['delivery'], string> = {
+  disabled: 'In-app only',
+  pending: 'Email pending',
+  accepted: 'Email accepted',
+  failed: 'Email failed',
+  suppressed: 'Email skipped',
+}
+export const deliveryText = (delivery: Notice['delivery']) => deliveryLabels[delivery]
+
+const kindLabels: Record<Notice['kind'], string> = {
+  reminder: 'Boarding reminder',
+  delay: 'Delays',
+  risk: 'Tight connection risk',
+  missed: 'Missed connection',
+  cancelled: 'Cancelled train or stop',
+  diverted: 'Diversions',
+  platform: 'Platform changes',
+  stale: 'Missing or stale reports',
+  recovered: 'All-clear / recovery',
+  alternative: 'Better backup service',
+  ended: 'Monitoring ended',
+}
+export const kindLabel = (kind: Notice['kind']) => kindLabels[kind]
+
+export function groupNotices(inbox: readonly Notice[]) {
+  const groups = new Map<string, Notice[]>()
+  for (const n of worstFirst(inbox)) {
+    const key = day(n.generatedAt)
+    const list = groups.get(key) ?? []
+    list.push(n)
+    groups.set(key, list)
+  }
+  return [...groups.entries()].map(([date, items]) => ({ date, label: dayText(date), items }))
+}
+
+export function istDateTimeParts(iso: string) {
+  const shifted = ist(iso)
+  return { date: shifted.slice(0, 10), time: shifted.slice(11, 16) }
+}
+
+export function parseIstDateTime(date: string, time: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || minuteOf(time) === null) return null
+  const iso = date + 'T' + time + ':00+05:30'
+  return Number.isFinite(Date.parse(iso)) ? iso : null
+}
+
+export function sourceLabel(source: Result['source']) {
+  return source === 'synthetic' ? 'DEMO · Simulated' : source === 'railcore' ? 'RailCore' : 'RailRadar'
+}
+
+export function uniqueStations(view: Pick<Result, 'stations' | 'runs'>): Station[] {
+  const codes = new Set(view.runs.flatMap(r => r.calls.filter(c => c.kind === 'halt').map(c => c.station)))
+  return view.stations.filter(s => codes.has(s.code)).sort((a, b) => a.code.localeCompare(b.code))
+}
+
+export interface ItineraryCardData {
+  trains: { number: string, name: string }[]
+  departTime: string
+  departCode: string
+  departName: string
+  departOffset: string
+  arriveTime: string
+  arriveCode: string
+  arriveName: string
+  arriveOffset: string
+  direct: boolean
+  layovers: { code: string, name: string, waitMin: number, label: string, tone: Tone }[]
+}
+
+export function itineraryCard(j: Journey, view: Pick<Result, 'now' | 'runs' | 'stations'>): ItineraryCardData {
+  const firstLeg = j.legs[0]!
+  const lastLeg = j.legs.at(-1)!
+  const firstRun = view.runs.find(r => r.id === firstLeg.runId)
+  const lastRun = view.runs.find(r => r.id === lastLeg.runId)
+  const boardCall = firstRun?.calls.find(c => c.seq === firstLeg.boardSeq)
+  const exitCall = lastRun?.calls.find(c => c.seq === lastLeg.exitSeq)
+  const departCode = boardCall?.station ?? '?'
+  const arriveCode = exitCall?.station ?? '?'
+  return {
+    trains: j.legs.map(leg => {
+      const run = view.runs.find(r => r.id === leg.runId)
+      return { number: number(leg.runId), name: run?.name ?? 'Train ' + number(leg.runId) }
+    }),
+    departTime: clock(j.depart),
+    departCode,
+    departName: station(view, departCode),
+    departOffset: dayOffsetText(j.depart, view.now),
+    arriveTime: clock(j.arrive),
+    arriveCode,
+    arriveName: station(view, arriveCode),
+    arriveOffset: dayOffsetText(j.arrive, j.depart),
+    direct: j.legs.length === 1,
+    layovers: j.changes.map(c => {
+      const meta = bandLabels[c.band]
+      return { code: c.station, name: station(view, c.station), waitMin: c.gapMin, label: meta.label, tone: meta.tone }
+    }),
+  }
+}
+
+export function sortMeta(options: readonly Journey[], now: string) {
+  if (!options.length) return { earliest: '—', cheapest: '—', reliable: '—' }
+  const earliestOpt = [...options].sort((a, b) => Date.parse(a.arrive) - Date.parse(b.arrive))[0]!
+  const priced = options.filter(o => o.totalPaise !== null).sort((a, b) => a.totalPaise! - b.totalPaise!)
+  const steady = options.filter(o => o.worst === null || o.worst === 'safe').length
+  return {
+    earliest: 'arrives ' + clockFrom(earliestOpt.arrive, now),
+    cheapest: priced.length ? 'from ' + formatPaise(priced[0]!.totalPaise) : 'no fares yet',
+    reliable: steady + ' direct/safe',
+  }
 }

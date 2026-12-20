@@ -43,6 +43,7 @@ async function site(t: TestContext, options: ReplayOptions = {}) {
   return { page, replay }
 }
 async function follow(page: Page) {
+  await page.click('Enter my trains')
   await page.click('Use the simulated trip')
   await page.click('Find these trains')
   await page.see('18 min to spare')
@@ -90,9 +91,47 @@ async function check(page: Page, where: string) {
   assert.deepEqual(await page.run<string[]>(audit), [], where)
 }
 
+test('F1 F2 F3 default Plan screen searches stations, compares options and looks up trains', async t => {
+  const { page } = await site(t)
+  await page.see('Where are you travelling?')
+  await check(page, 'default plan search')
+  await shot(page, '00-search')
+  // Duplicate / empty validation focuses first error.
+  await page.click('Find routes')
+  await page.see('Choose a starting station.')
+  // Autocomplete search and simulated KPJ -> MDV search returning direct services.
+  await page.click('Try simulated search (KPJ → MDV)')
+  await page.see('2 routes found')
+  await page.see('Non-stop · No changes')
+  await page.see('Fare unknown')
+  await page.see('Partial coverage')
+  await page.see('Earliest arrival')
+  await page.see('Cheapest known')
+  await page.see('Most reliable')
+  await check(page, 'search results')
+  await shot(page, '00-search-results')
+  // Quick filter chip narrows results honestly.
+  await page.click('With changes (0)')
+  await page.see('No routes match this filter.')
+  await page.click('All (2)')
+  await page.see('Non-stop · No changes')
+  // Swap endpoints clears previous results cleanly.
+  await page.click('Swap starting station and destination')
+  await page.until('!document.body.innerText.includes("2 routes found")', 'results cleared on swap')
+  // Standalone F1 train lookup.
+  await page.click('Look up a train')
+  await page.click('Try simulated 90001')
+  await page.click('Look up train')
+  await page.see('Sonwara Passenger')
+  await page.see('Kohrapur Jn')
+  await check(page, 'train lookup')
+  assert.deepEqual(page.problems, [])
+})
+
 test('F2 F6 F7 the whole incident, from form to all-clear, at phone and desktop widths', async t => {
   const { page, replay } = await site(t)
-  await page.see('Will you make your change?')
+  await page.click('Enter my trains')
+  await page.see('Where are you travelling?')
   await check(page, 'empty form')
   await shot(page, '00-form')
   await page.click('Use the simulated trip')
@@ -229,6 +268,7 @@ test('live trips say when a new walking time has not been applied yet', async t 
 
 test('F2 form mistakes are explained beside the field and take focus', async t => {
   const { page } = await site(t)
+  await page.click('Enter my trains')
   const focused = () => page.run<number>('[...document.querySelectorAll("input[inputmode]")].indexOf(document.activeElement)')
   await page.click('Find these trains')
   await page.see('Enter the 4 to 6 digit train number.')
@@ -282,7 +322,7 @@ test('stopping asks first, ends alerts and leads to a new trip', async t => {
   await page.click('Stop following')
   await page.see('You stopped following this trip')
   await page.click('Enter another trip')
-  await page.see('Will you make your change?')
+  await page.see('Where are you travelling?')
   assert.equal(await page.run('localStorage.getItem("fog.watch")'), null)
 })
 
@@ -296,8 +336,28 @@ test('a trip the server has forgotten returns to the form with a reason', async 
   }
 })
 
+test('F7 F8 compare alternatives keeps baseline pinned and surfaces aboard limit', async t => {
+  const { page, replay } = await site(t)
+  await follow(page)
+  for (let i = 0; i < 4; i++) await replay.advance()
+  await page.see('You\'re 4 min short')
+  await page.click('Compare alternatives')
+  await page.see('Current plan (kept until replaced)')
+  await page.click('I am on board')
+  await page.click('Find alternatives')
+  await page.see('Aboard recovery is not implemented in this build.')
+  await check(page, 'recovery panel')
+  // Inbox tab displays alerts grouped by date with unread count and delivery status.
+  await page.run('document.querySelectorAll(".app-nav .nav-item")[2].click()')
+  await page.see('20 Dec')
+  await page.see('In-app only')
+  await check(page, 'inbox tab')
+  assert.deepEqual(page.problems, [])
+})
+
 test('keyboard alone can plan, follow, open stops and close them', async t => {
   const { page } = await site(t)
+  await page.click('Enter my trains')
   const name = () => page.run<string>('(document.activeElement.getAttribute("aria-label") ?? document.activeElement.innerText ?? "").trim()')
   async function reach(target: string) {
     for (let i = 0; i < 40; i++) {
@@ -336,7 +396,7 @@ test('double text size and reduced motion keep every fact reachable', async t =>
   await page.run('document.documentElement.style.fontSize = "200%"')
   await check(page, 'double text')
   await shot(page, 'double-text')
-  assert.equal(await page.run('[...document.querySelectorAll("h1,h2,h3,p,button,summary")].some(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline")'), false)
+  assert.deepEqual(await page.run<string[]>('[...document.querySelectorAll("h1,h2,h3,p,button,summary")].filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline").map(e => e.tagName + ":" + e.className + ":" + e.innerText.slice(0, 30))'), [])
   await page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   assert.equal(await page.run('getComputedStyle(document.querySelector(".verdict")).transitionDuration'), '0s')
 })

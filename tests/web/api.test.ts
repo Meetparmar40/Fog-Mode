@@ -67,5 +67,7 @@ test('every failure explains itself without server jargon', () => {
   for (const code of codes) assert.match(explain(new Failure(code)), /^[A-Z].+\.$/)
   assert.match(explain(new Failure('LIMIT', '', null, 150)), /in 3 minutes/)
   assert.match(explain(new Failure('LIMIT', '', null, 30)), /in a minute/)
+  assert.match(explain(new Failure('LIMIT', '', null, 7200)), /in 2 hours/)
+  assert.match(explain(new Failure('LIMIT', '', null, 2670166)), /in 31 days/)
   assert.match(explain(TypeError('x is undefined')), /^Something went wrong/)
 })

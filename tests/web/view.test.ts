@@ -3,8 +3,12 @@ import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { Watch, type Notice } from '../../contracts/index.ts'
 import {
-  arrivalChange, bestInterchange, boardable, changes, clock, clockFrom, clue, degraded, duration, facts, focus,
-  interchanges, leavable, legField, message, minuteOf, pendingReview, settingsText, standing, strip, timeOf, timetableOnly, unseen, verdict, worstFirst,
+  arrivalChange, bestInterchange, boardable, changeCountText, changes, clock, clockFrom, clue, dayOffsetText,
+  degraded, deliveryText, duration, facts, focus, formatPaise, formatProbability, groupNotices, interchanges,
+  istDateTimeParts, itineraryCard, journeyChain, kindLabel, leavable, legField, message, minuteOf, optionHighlights,
+  parseIstDateTime, pendingReview, platformBasisText, reportAgeText, runElapsedMin, settingsText,
+  signedMinutes, sortMeta, sourceLabel, standing, stationLabel, strip, timeOf, timetableOnly, unreadCount, unseen,
+  validateSearch, verdict, worstFirst,
 } from '../../src/web/view.ts'
 import { createRuntime, MemoryStore } from '../../src/runtime/index.ts'
 import { follow, frames, incident } from '../runtime/scenario.ts'
@@ -286,4 +290,88 @@ test('F9 settings describe themselves and times survive the round trip', () => {
   const quiet = { ...p, minimum: 'critical' as const, quietStart: 1320, quietEnd: 360 }
   assert.match(settingsText(quiet), /critical alerts only\. Quiet from 22:00 until 06:00, with no exceptions/)
   assert.match(settingsText({ ...quiet, criticalBypass: true }), /except for critical alerts/)
+})
+
+test('F1 F3 route search validation, fare coverage and option highlights', () => {
+  const snw = { code: 'SNW', name: 'Sonwara', aliases: [] }
+  const mdv = { code: 'MDV', name: 'Madhavnagar', aliases: [] }
+  assert.equal(stationLabel(snw), 'SNW · Sonwara')
+  assert.deepEqual(validateSearch({ from: null, to: null, day: 'bad' }), {
+    from: 'Choose a starting station.',
+    to: 'Choose a destination station.',
+    day: 'Choose a valid boarding day.',
+  })
+  assert.equal(validateSearch({ from: snw, to: snw, day: '2026-12-20' }).to, 'Choose a different destination from the starting station.')
+  assert.deepEqual(validateSearch({ from: snw, to: mdv, day: '2026-12-20' }), {})
+  assert.equal(formatPaise(null), 'Fare unknown')
+  assert.equal(formatPaise(0), '₹0')
+  assert.equal(formatPaise(12550), '₹125.50')
+  assert.equal(formatPaise(45000), '₹450')
+  assert.equal(changeCountText(1), 'No changes')
+  assert.equal(changeCountText(2), '1 change')
+  assert.equal(changeCountText(3), '2 changes')
+  assert.equal(dayOffsetText('2026-12-21T01:00:00+05:30', '2026-12-20T23:00:00+05:30'), '+1d')
+  assert.equal(dayOffsetText('2026-12-20T23:30:00+05:30', '2026-12-20T09:00:00+05:30'), '')
+  assert.equal(signedMinutes(0), 'On time')
+  assert.equal(signedMinutes(12), '+12 min')
+  assert.equal(signedMinutes(-4), '−4 min')
+  assert.equal(sourceLabel('synthetic'), 'DEMO · Simulated')
+  assert.equal(sourceLabel('railcore'), 'RailCore')
+  const base = at(0).view.baseline!
+  const faster = { ...base, arrive: '2026-12-20T12:10:00+05:30', legs: [...base.legs, base.legs[0]!] }
+  const highlights = optionHighlights([base, faster])
+  assert.deepEqual(highlights, { fastest: 1, fewestChanges: 0 })
+  assert.match(journeyChain(base, at(0).view), /SNW ─── KPJ · 35 min ─── MDV/)
+})
+
+test('F5 probability formatting rounds to 5% and keeps unavailable reasons visible', () => {
+  const assessment = at(0).view.baseline!.changes[0]!
+  assert.deepEqual(formatProbability(assessment), {
+    text: null, detail: assessment.probabilityNote, simulated: false,
+  })
+  const simulated = formatProbability({
+    ...assessment,
+    probability: { estimate: 0.72, lower: 0.61, upper: 0.81, samples: 120, model: 'sim-v1', simulated: true },
+  })
+  assert.equal(simulated.text, '70% (60–80%)')
+  assert.equal(simulated.simulated, true)
+  assert.match(simulated.detail, /n=120.*sim-v1.*Simulated estimate/)
+})
+
+test('F1 F8 F9 run helpers, IST ready time, delivery labels and inbox grouping', () => {
+  const run = at(0).view.runs[0]!
+  assert.equal(runElapsedMin(run), 110)
+  assert.equal(platformBasisText(run.calls[0]!), 'P1 (announced)')
+  assert.equal(platformBasisText({ ...run.calls[0]!, platform: null, platformBasis: 'unknown' }), 'Platform unknown')
+  assert.equal(reportAgeText(run, at(0).view.now), 'Reported just now')
+  assert.equal(reportAgeText({ ...run, reportedAt: null }, at(0).view.now), 'No live report')
+  const parts = istDateTimeParts('2026-12-20T18:35:00Z')
+  assert.deepEqual(parts, { date: '2026-12-21', time: '00:05' })
+  assert.equal(parseIstDateTime(parts.date, parts.time), '2026-12-21T00:05:00+05:30')
+  assert.equal(parseIstDateTime('2026-12-21', '25:00'), null)
+  assert.equal(deliveryText('disabled'), 'In-app only')
+  assert.equal(deliveryText('failed'), 'Email failed')
+  assert.equal(kindLabel('platform'), 'Platform changes')
+  const groups = groupNotices(at(4).inbox)
+  assert.equal(groups.length, 1)
+  assert.equal(groups[0]!.date, '2026-12-20')
+  assert.equal(unreadCount(at(4).inbox, null, at(4).view.runs), unseen(at(4).inbox, null, at(4).view.runs).length)
+})
+
+test('MakeMyTrip-style itineraryCard and sortMeta summarize routes accurately', () => {
+  const view = at(0).view
+  const base = view.baseline!
+  const card = itineraryCard(base, view)
+  assert.equal(card.departCode, 'SNW')
+  assert.equal(card.arriveCode, 'MDV')
+  assert.equal(card.direct, false)
+  assert.equal(card.trains.length, 2)
+  assert.equal(card.layovers.length, 1)
+  assert.equal(card.layovers[0]!.code, 'KPJ')
+  assert.equal(card.layovers[0]!.waitMin, 35)
+  assert.deepEqual(sortMeta([base], view.now), {
+    earliest: 'arrives 12:40', cheapest: 'no fares yet', reliable: '1 direct/safe',
+  })
+  const priced = { ...base, totalPaise: 45000 }
+  assert.equal(sortMeta([base, priced], view.now).cheapest, 'from ₹450')
 })

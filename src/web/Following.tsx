@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Leg, Result, Watch } from '../../contracts/index.ts'
+import type { Journey, Leg, Result, Watch } from '../../contracts/index.ts'
 import { explain, Failure } from './api.ts'
 import { call, commandIds } from './client.ts'
+import { RecoveryPanel } from './RecoveryPanel.tsx'
+import { RouteDetail } from './RouteDetail.tsx'
 import {
-  arrivalChange, clock, clockFrom, facts, message, number, pendingReview, standing, focus, station, timetableOnly, unseen, verdict, worstFirst,
+  arrivalChange, clock, clockFrom, facts, focus, formatProbability, message, number, pendingReview,
+  standing, station, timetableOnly, unseen, verdict, worstFirst,
 } from './view.ts'
-import { Stepper, VerdictPanel } from './Verdict.tsx'
+import { ReserveStepper, Stepper, VerdictPanel } from './Verdict.tsx'
 import { Settings } from './Settings.tsx'
 import { Stops } from './Stops.tsx'
 
@@ -14,31 +17,41 @@ interface Props {
   offline: boolean
   silentMin: number
   seen: string | null
+  historicalNoticeId?: string | null
+  onClearHistorical?: () => void
   onSeen: (id: string) => void
   onWatch: (watch: Watch) => void
+  onReplace: (journey: Journey) => Promise<void>
+  replaceBusy: boolean
   reload: () => Promise<void>
   onLeave: () => void
 }
 const severity = { critical: 'Critical', warning: 'Warning', info: 'Update' }
 
-export function Following({ watch, offline, silentMin, seen, onSeen, onWatch, reload, onLeave }: Props) {
+export function Following({
+  watch, offline, silentMin, seen, historicalNoticeId, onClearHistorical,
+  onSeen, onWatch, onReplace, replaceBusy, reload, onLeave,
+}: Props) {
   const [extra, setExtra] = useState(watch.profile.extraMin)
+  const [reserve, setReserve] = useState(watch.profile.reserveMin)
   const [preview, setPreview] = useState<Result | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [stops, setStops] = useState<Leg | null>(null)
   const [stopping, setStopping] = useState(false)
+  const [showRecovery, setShowRecovery] = useState(false)
   const command = useRef(commandIds())
   const keep = useRef<HTMLButtonElement>(null)
-  const saved = watch.profile.extraMin
+  const savedExtra = watch.profile.extraMin
+  const savedReserve = watch.profile.reserveMin
   const active = watch.state === 'active'
-  const changed = extra !== saved
+  const changed = extra !== savedExtra || reserve !== savedReserve
 
-  useEffect(() => { setExtra(saved) }, [saved])
+  useEffect(() => { setExtra(savedExtra); setReserve(savedReserve) }, [savedExtra, savedReserve])
   useEffect(() => { if (stopping) keep.current?.focus() }, [stopping])
   const draft = changed && active && !offline ? JSON.stringify({
     legs: watch.legs, classCode: watch.classCode, quota: watch.quota,
-    profile: { ...watch.profile, extraMin: extra }, mode: 'manual', sort: 'arrival',
+    profile: { extraMin: extra, reserveMin: reserve }, mode: 'manual', sort: 'arrival',
   }) : null
   useEffect(() => {
     setPreview(null)
@@ -72,10 +85,12 @@ export function Following({ watch, offline, silentMin, seen, onSeen, onWatch, re
   const top = alerts[0]
   const next = active ? view.next : null
   const change = focus(view)
+  const prob = change ? formatProbability(change.assessment) : null
   const roomy = !!change && timetableOnly(change) && !shown.foggy && change.assessment.slackMin >= 15
   const calm = (shown.tone === 'safe' || roomy) && (!change || standing(watch.inbox, change.subject)?.kind !== 'risk')
   const destination = view.baseline?.legs.at(-1)
   const lastStation = destination && view.runs.find(r => r.id === destination.runId)?.calls.find(c => c.seq === destination.exitSeq)?.station
+  const historical = historicalNoticeId ? watch.inbox.find(n => n.id === historicalNoticeId) ?? null : null
 
   useEffect(() => {
     document.title = shown.headline + ' | Fog Mode'
@@ -91,6 +106,10 @@ export function Following({ watch, offline, silentMin, seen, onSeen, onWatch, re
     </div>
   )
 
+  const saveLabel = extra !== savedExtra && reserve === savedReserve
+    ? 'Save ' + extra + ' extra min'
+    : 'Save walking & reserve'
+
   return (
     <main className="following">
       {top && (
@@ -99,11 +118,17 @@ export function Following({ watch, offline, silentMin, seen, onSeen, onWatch, re
           <button type="button" onClick={() => onSeen(watch.inbox[0]!.id)}>Got it</button>
         </div>
       )}
+      {historical && (
+        <div className="note historical-note" role="status">
+          <p>Opened from alert at <b>{clock(historical.generatedAt)}</b>: {message(historical, watch.view).title}. Showing latest trip state below.</p>
+          {onClearHistorical && <button type="button" className="secondary" onClick={onClearHistorical}>Dismiss</button>}
+        </div>
+      )}
       {offline && <p className="note offline" role="status">Can't reach Fog Mode. This is what we knew at {clock(watch.view.now)}. We'll keep trying.</p>}
       <div className="columns">
         <div>
-          <VerdictPanel view={view} shown={shown} profile={pending ? null : { ...watch.profile, extraMin: preview ? extra : saved }}
-            asOf={'Checked at ' + clock(view.now)} preview={preview ? 'Trying ' + extra + ' extra min' : null} />
+          <VerdictPanel view={view} shown={shown} profile={pending ? null : { extraMin: preview ? extra : savedExtra, reserveMin: preview ? reserve : savedReserve }}
+            asOf={'Checked at ' + clock(view.now)} preview={preview ? 'Trying ' + extra + ' extra min, ' + reserve + ' min reserve' : null} />
           {active && change && !calm && (
             <section className="next open">
               <h2>{next ? 'Next train you could take' : 'No backup found'}</h2>
@@ -113,21 +138,50 @@ export function Following({ watch, offline, silentMin, seen, onSeen, onWatch, re
           {active && change && change.assessment.band !== 'missed' && (
             <div className="pace">
               <Stepper value={extra} onChange={setExtra} disabled={busy || offline} />
+              <ReserveStepper value={reserve} onChange={setReserve} disabled={busy || offline} />
               {changed && (
                 <div className="actions">
                   <button type="button" className="primary" disabled={busy || offline}
-                    onClick={() => edit({ action: 'update', preferences: watch.preferences, profile: { ...watch.profile, extraMin: extra } })}>
-                    {busy ? 'Saving' : 'Save ' + extra + ' extra min'}
+                    onClick={() => edit({ action: 'update', preferences: watch.preferences, profile: { extraMin: extra, reserveMin: reserve } })}>
+                    {busy ? 'Saving' : saveLabel}
                   </button>
-                  <button type="button" className="secondary" disabled={busy} onClick={() => setExtra(saved)}>Cancel</button>
+                  <button type="button" className="secondary" disabled={busy} onClick={() => { setExtra(savedExtra); setReserve(savedReserve) }}>Cancel</button>
                 </div>
               )}
-              {pending && <p className="note" role="status">Saved. Your {saved} extra min counts from the next check.</p>}
+              {pending && <p className="note" role="status">Saved. Your {savedExtra} extra min counts from the next check.</p>}
             </div>
+          )}
+          {prob && (
+            <p className="hint prob-inline">
+              <b>Catch probability:</b>{' '}
+              {prob.text ? prob.text + (prob.simulated ? ' (simulated)' : '') : 'Unavailable — ' + prob.detail}
+            </p>
+          )}
+          {active && (
+            <div className="actions">
+              <button type="button" className="secondary" disabled={offline} onClick={() => setShowRecovery(s => !s)}>
+                {showRecovery ? 'Hide alternatives' : 'Compare alternatives'}
+              </button>
+            </div>
+          )}
+          {showRecovery && active && (
+            <RecoveryPanel
+              watch={watch}
+              offline={offline}
+              onReplace={onReplace}
+              replaceBusy={replaceBusy}
+              onClose={() => setShowRecovery(false)}
+            />
           )}
           {error && <p className="error" role="alert">{error}</p>}
           {active && change && calm && next && (
             <details className="next"><summary>If things change: train {number(next.legs[0]!.runId)} at {clockFrom(next.depart, view.now)}</summary>{backup}</details>
+          )}
+          {view.baseline && (
+            <details className="journey-disclosure">
+              <summary>Full journey &amp; change breakdown</summary>
+              <RouteDetail journey={view.baseline} view={view} profile={watch.profile} title="Followed journey" />
+            </details>
           )}
         </div>
         <div>

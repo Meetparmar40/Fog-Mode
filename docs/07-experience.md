@@ -2,19 +2,19 @@
 
 Mobile-first responsive web, English, one active watch on this device. People on a moving train should see the next decision before route detail. F1–F9 link to 01. Use the typed HTTP operations in 03. No derived risk, sorting or local polling of providers.
 
-## Delivered first version
+## Delivered frontend
 
-src/web covers F2, F4, F6 and F7, the quiet hours and severity part of F9, and F1 as a stop list. Two screens, no tabs: enter two trains, then follow the trip. The change is drawn to scale as walk, reserve and spare time, runs past the departure line when short, and turns to fog when reports stop. All wording lives in src/web/view.ts and is tested against the real engine in tests/web.
+src/web covers the station-based route planner and the followed trip across three responsive tabs (Plan, Following, Inbox; bottom tabs on mobile, left rail at 768px+, 40/60 split at 1024px+):
 
-* A margin is never shown while the band is unknown. At 10:24 in the incident the engine falls back to the timetable and its margin rises from 9 to 14, which would look like good news.
-* A risk alert stands until the server sends recovered for the same change. Until then a better number reads "not settled" or "checking again".
-* The all-clear never repeats a backup, although the notice still carries one.
-* After 15 minutes without contact, or when the server marks a saved trip stale, a reassuring headline is withdrawn.
-* Live /v1/run replies mark every stop as unverified, so stop choices fall back to timetabled halts and the planner decides.
-* While the answer is unknown, the page shows what the last two trains lost on the same stretch. It is labelled a clue and never changes a number.
-* src/runtime/replay.ts renames the fictional stations and moves the backup to 11:40, arriving 13:33. The canonical incident in 09 is unchanged.
+* **Plan** defaults to a MakeMyTrip-style station-to-station search hero (`GET /v1/stations`, `POST /v1/plan` mode `search`) with combobox autocomplete, swap endpoints, IST boarding day, max changes (0–2), server-sorted pills (Earliest arrival, Cheapest known, Most reliable) with live micro-summaries, quick filter chips (All, Direct only, With changes), horizontal itinerary cards with duration/layover track, highlights for earliest arrival and fewest changes, honest fare coverage (`Fare unknown`, never ₹0), partial-coverage/truncation warnings, expandable call-by-call `RouteDetail`, and buffer editors (extra walking + boarding reserve).
+* **Enter my trains** supports 1, 2 or 3 legs (`mode: 'manual'`), midnight-safe stop labels, direct trips ("No changes on this trip"), per-leg validation and focus, and the simulated 90001 → 90002 incident.
+* **Look up a train** (`GET /v1/run`) shows status, report age, run elapsed time, ordered calls with scheduled vs expected/actual and signed delay, platform basis, and unselectable pass/skipped stops.
+* **Following** keeps the scale transfer strip, live verdict safety rules (no reassuring margin while unknown, risk alerts stand until `recovered`, all-clear never repeats a backup, 15-minute silent withdrawal, trains-ahead clue), extra walking and boarding reserve controls, **Compare alternatives** (`mode: 'station'` and honest `mode: 'aboard'` limit display), safe replacement preserving both watch IDs if stopping the old watch fails, expandable full journey/probability breakdown, and stop confirmation.
+* **Inbox** groups notices by IST date with unread badge count, severity icon+label, delivery status, reasons/actions, and historical alert links back into Following.
+* **Settings** covers severity floor, quiet hours with critical bypass, per-kind alert toggles, and email opt-in status.
+* **Error formatting** (`src/web/api.ts`) formats long `429 LIMIT` retry windows in minutes, hours, or days (instead of large raw minute counts).
 
-Not built: route search, probabilities, changing plans on board, email, per-kind alert choices and three-train entry. The rest of this page remains the full design.
+Backend limits still visible in the UI: `src/planner/discovery.ts` searches direct and one-change routes only (`maxChanges: 2` reports partial coverage), `mode: 'aboard'` returns the original journey with its not-implemented warning, live RailCore `src/runtime/coverage.ts` searches direct trains plus up to two configured `FOG_INTERCHANGES` hubs, fare quotes are empty (`Fare unknown`), and `src/rail/assess.ts` returns `probability: null` with its unavailable reason until calibrated data exists. Email delivery requires a configured publisher. The rest of this page remains the full design.
 
 ## Flows and layout
 

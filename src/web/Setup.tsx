@@ -1,36 +1,82 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Kind, type ReplyFor, type Result, type Watch } from '../../contracts/index.ts'
+import { Kind, type Leg, type ReplyFor, type Result, type Watch } from '../../contracts/index.ts'
 import { explain, Failure } from './api.ts'
 import { call, commandIds, demo } from './client.ts'
+import { RouteDetail } from './RouteDetail.tsx'
 import {
-  bestInterchange, boardable, changes, clock, clockFrom, dayText, interchanges, leavable, legField, station, verdict,
+  bestInterchange, boardable, changes, clock, clockFrom, dayText, interchanges, leavable, legField, station, todayIst, verdict,
 } from './view.ts'
-import { Stepper, VerdictPanel } from './Verdict.tsx'
+import { ReserveStepper, Stepper, VerdictPanel } from './Verdict.tsx'
 
 type Found = ReplyFor<'run'>
 interface Train { number: string, date: string }
-interface Choice { boardSeq: number, change: string, exitSeq: number }
+interface Selection {
+  boardSeq: number
+  changes: string[]
+  exitSeq: number
+}
 const base = { classCode: 'SL', quota: 'GN' }
-const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
 const idOf = (t: Train) => t.number + '@' + t.date
-const names = ['First train', 'Second train']
+const names = ['First train', 'Second train', 'Third train']
 
-function firstChoice(a: Found, b: Found): Choice | null {
-  const all = interchanges(a.run, b.run)
-  const best = bestInterchange(all)
-  const from = best && boardable(a.run).find(c => c.seq < best.exitSeq)
-  const to = best && leavable(b.run).filter(c => c.seq > best.boardSeq).at(-1)
-  return best && from && to ? { boardSeq: from.seq, change: best.station, exitSeq: to.seq } : null
+function buildDefaultSelection(runs: Found[]): Selection | null {
+  if (runs.length === 1) {
+    const first = boardable(runs[0]!.run)[0]
+    const last = leavable(runs[0]!.run).filter(c => first && c.seq > first.seq).at(-1)
+    return first && last ? { boardSeq: first.seq, changes: [], exitSeq: last.seq } : null
+  }
+  const picked: string[] = []
+  let firstBoard: number | null = null
+  let lastExit: number | null = null
+  for (let i = 0; i < runs.length - 1; i++) {
+    const all = interchanges(runs[i]!.run, runs[i + 1]!.run)
+    const best = bestInterchange(all)
+    if (!best) return null
+    if (i === 0) {
+      const from = boardable(runs[0]!.run).find(c => c.seq < best.exitSeq)
+      if (!from) return null
+      firstBoard = from.seq
+    }
+    picked.push(best.station)
+    if (i === runs.length - 2) {
+      const to = leavable(runs[i + 1]!.run).filter(c => c.seq > best.boardSeq).at(-1)
+      if (!to) return null
+      lastExit = to.seq
+    }
+  }
+  return firstBoard !== null && lastExit !== null ? { boardSeq: firstBoard, changes: picked, exitSeq: lastExit } : null
 }
 
-export function Setup({ onFollow, notice }: { onFollow: (watch: Watch) => void, notice: string | null }) {
-  const [trains, setTrains] = useState<[Train, Train]>(() => {
-    const date = today()
+function resolveLegs(runs: Found[], sel: Selection): Leg[] | null {
+  if (runs.length === 1) return [{ runId: runs[0]!.run.id, boardSeq: sel.boardSeq, exitSeq: sel.exitSeq }]
+  const legs: Leg[] = []
+  let prevBoard = sel.boardSeq
+  for (let i = 0; i < runs.length - 1; i++) {
+    const all = interchanges(runs[i]!.run, runs[i + 1]!.run)
+    const at = all.find(x => x.station === sel.changes[i])
+    if (!at || at.exitSeq <= prevBoard) return null
+    legs.push({ runId: runs[i]!.run.id, boardSeq: prevBoard, exitSeq: at.exitSeq })
+    prevBoard = at.boardSeq
+  }
+  if (sel.exitSeq <= prevBoard) return null
+  legs.push({ runId: runs.at(-1)!.run.id, boardSeq: prevBoard, exitSeq: sel.exitSeq })
+  return legs
+}
+
+export function Setup({ onFollow, notice, embedded = false, hasActiveWatch = false }: {
+  onFollow: (watch: Watch) => void
+  notice: string | null
+  embedded?: boolean
+  hasActiveWatch?: boolean
+}) {
+  const [trains, setTrains] = useState<Train[]>(() => {
+    const date = demo ? '2026-12-20' : todayIst()
     return [{ number: '', date }, { number: '', date }]
   })
-  const [found, setFound] = useState<[Found, Found] | null>(null)
-  const [choice, setChoice] = useState<Choice | null>(null)
+  const [found, setFound] = useState<Found[] | null>(null)
+  const [selection, setSelection] = useState<Selection | null>(null)
   const [extra, setExtra] = useState(0)
+  const [reserve, setReserve] = useState(5)
   const [plan, setPlan] = useState<Result | null>(null)
   const [busy, setBusy] = useState<'find' | 'plan' | 'follow' | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -39,24 +85,19 @@ export function Setup({ onFollow, notice }: { onFollow: (watch: Watch) => void, 
   const command = useRef(commandIds())
   const result = useRef<HTMLDivElement>(null)
 
-  const all = found ? interchanges(found[0].run, found[1].run) : []
-  const at = all.find(x => x.station === choice?.change) ?? null
-  const legs = found && choice && at ? [
-    { runId: found[0].run.id, boardSeq: choice.boardSeq, exitSeq: at.exitSeq },
-    { runId: found[1].run.id, boardSeq: at.boardSeq, exitSeq: choice.exitSeq },
-  ] : null
-  const profile = { extraMin: extra, reserveMin: 5 }
+  const legs = found && selection ? resolveLegs(found, selection) : null
+  const profile = { extraMin: extra, reserveMin: reserve }
   const request = legs ? JSON.stringify({ ...base, legs, profile }) : null
 
+  const missing = (t: Train) => 'No train ' + t.number + ' found starting on ' + dayText(t.date) + '. Check the number and date.'
   function fail(reason: unknown) {
     const where = reason instanceof Failure ? legField(reason.field) : null
-    if (where && where.leg < 2 && reason instanceof Failure) {
+    if (where && where.leg < trains.length && reason instanceof Failure) {
       const t = trains[where.leg]!
-      setFields(where.leg === 0 ? [missing(t), null] : [null, missing(t)])
+      setFields(trains.map((_, idx) => idx === where.leg ? missing(t) : null))
       if (reason.code !== 'MISSING') setError(explain(reason))
     } else setError(explain(reason))
   }
-  const missing = (t: Train) => 'No train ' + t.number + ' found starting on ' + dayText(t.date) + '. Check the number and date.'
 
   useEffect(() => {
     if (!request) return
@@ -71,21 +112,43 @@ export function Setup({ onFollow, notice }: { onFollow: (watch: Watch) => void, 
     return () => { clearTimeout(timer); control.abort() }
   }, [request])
 
-  function edit(i: 0 | 1, change: Partial<Train>) {
-    setTrains(old => {
-      const next: [Train, Train] = [{ ...old[0] }, { ...old[1] }]
-      next[i] = { ...next[i], ...change }
-      return next
-    })
-    setFound(null); setChoice(null); setPlan(null); setError(null); setFields([null, null])
+  function resetComputed() {
+    setFound(null); setSelection(null); setPlan(null); setError(null)
+  }
+
+  function edit(i: number, change: Partial<Train>) {
+    setTrains(old => old.map((t, idx) => idx === i ? { ...t, ...change } : t))
+    resetComputed()
+    setFields(trains.map(() => null))
+  }
+
+  function addTrain() {
+    if (trains.length >= 3) return
+    const date = trains.at(-1)?.date ?? todayIst()
+    setTrains(old => [...old, { number: '', date }])
+    setFields(old => [...old, null])
+    resetComputed()
+  }
+
+  function removeTrain() {
+    if (trains.length <= 1) return
+    setTrains(old => old.slice(0, -1))
+    setFields(old => old.slice(0, -1))
+    resetComputed()
   }
 
   async function find(event: FormEvent) {
     event.preventDefault()
     if (busy === 'find') return
-    const bad = trains.map((t): string | null => !/^\d{4,6}$/.test(t.number) ? 'Enter the 4 to 6 digit train number.'
-      : !t.date ? 'Choose a date.' : null)
-    if (!bad[0] && !bad[1] && idOf(trains[0]) === idOf(trains[1])) bad[1] = 'Enter a different train from the first.'
+    const seenIds = new Set<string>()
+    const bad = trains.map((t, idx): string | null => {
+      if (!/^\d{4,6}$/.test(t.number)) return 'Enter the 4 to 6 digit train number.'
+      if (!t.date) return 'Choose a date.'
+      const id = idOf(t)
+      if (seenIds.has(id)) return idx === 1 ? 'Enter a different train from the first.' : 'Enter a different train from the earlier legs.'
+      seenIds.add(id)
+      return null
+    })
     setFields(bad); setError(null); setPlan(null)
     const first = bad.findIndex(Boolean)
     if (first >= 0) return inputs.current[first]?.focus()
@@ -99,10 +162,10 @@ export function Setup({ onFollow, notice }: { onFollow: (watch: Watch) => void, 
     if (other) return setError(explain(other))
     const gone = lost.findIndex(Boolean)
     if (gone >= 0) return inputs.current[gone]?.focus()
-    const [a, b] = replies.map(r => (r as PromiseFulfilledResult<Found>).value) as [Found, Found]
-    const start = firstChoice(a, b)
-    if (!start) return setError('These two trains never stop at the same station in the right order. Check which one you board first.')
-    setFound([a, b]); setChoice(start)
+    const runs = replies.map(r => (r as PromiseFulfilledResult<Found>).value)
+    const start = buildDefaultSelection(runs)
+    if (!start) return setError('These trains never stop at the same station in the right order. Check which one you board first.')
+    setFound(runs); setSelection(start)
     requestAnimationFrame(() => result.current?.focus())
   }
 
@@ -122,7 +185,7 @@ export function Setup({ onFollow, notice }: { onFollow: (watch: Watch) => void, 
 
   function example() {
     setTrains([{ number: '90001', date: '2026-12-20' }, { number: '90002', date: '2026-12-20' }])
-    setFound(null); setChoice(null); setPlan(null); setError(null); setFields([null, null])
+    resetComputed(); setFields([null, null])
     inputs.current[0]?.focus()
   }
 
@@ -130,90 +193,132 @@ export function Setup({ onFollow, notice }: { onFollow: (watch: Watch) => void, 
   const label = (reply: Found, seq: number, side: 'arrival' | 'departure') => {
     const c = stop(reply, seq)
     const time = c[side]!.scheduled
-    return station(reply, c.station) + ', ' + clockFrom(time, reply.run.calls[0]!.departure!.scheduled)
+    return station(reply, c.station) + ' (' + c.station + '), ' + clockFrom(time, reply.run.calls[0]!.departure!.scheduled)
   }
-  const ready = plan && changes(plan).length > 0
+  const hasBaseline = !!plan?.baseline
+  const hasChanges = !!plan && changes(plan).length > 0
   const impossible = plan?.baseline?.changes.some(c => c.band === 'missed') ?? false
 
-  return (
-    <main className="setup">
-      <div className="intro">
-        <h1>Will you make your change?</h1>
-        <p>Enter the two trains on your trip. We'll watch the first one, tell you how much time you have to change, and name the next train if you won't make it.</p>
-      </div>
+  const body = (
+    <>
+      {!embedded && (
+        <div className="intro">
+          <h1>Will you make your change?</h1>
+          <p>Enter one to three trains on your trip. We'll check every connection and watch for delays and backup options.</p>
+        </div>
+      )}
       {notice && <p className="note" role="status">{notice}</p>}
       <form onSubmit={find} noValidate aria-busy={busy === 'find'}>
         <div className="trains">
-          {([0, 1] as const).map(i => (
+          {trains.map((t, i) => (
             <fieldset key={i} className={fields[i] ? 'bad' : ''}>
-              <legend>{names[i]}</legend>
+              <legend>{names[i] ?? 'Train ' + (i + 1)}</legend>
               <div className="pair">
                 <label>Train number
                   <input ref={node => { inputs.current[i] = node }} inputMode="numeric" autoComplete="off"
-                    placeholder="5 digits" value={trains[i].number} aria-invalid={!!fields[i]} aria-describedby={fields[i] ? 'field-' + i : undefined}
+                    placeholder="5 digits" value={t.number} aria-invalid={!!fields[i]} aria-describedby={fields[i] ? 'field-' + i : undefined}
                     onChange={e => edit(i, { number: e.target.value.replace(/\D/g, '').slice(0, 6) })} />
                 </label>
                 <label>Date it sets off
-                  <input type="date" value={trains[i].date} onChange={e => edit(i, { date: e.target.value })} />
+                  <input type="date" value={t.date} onChange={e => edit(i, { date: e.target.value })} />
                 </label>
               </div>
               {fields[i] && <p className="field-error" id={'field-' + i}>{fields[i]}</p>}
             </fieldset>
           ))}
         </div>
-        <p className="hint">For a train already running overnight, use the date it left its first station.</p>
+        <p className="hint">For a train already running overnight, use the date it left its originating station (often yesterday for a post-midnight boarding).</p>
         <div className="actions">
           <button className={found ? 'secondary' : 'primary'} disabled={busy === 'find'}>{busy === 'find' ? 'Finding trains' : 'Find these trains'}</button>
+          {trains.length < 3 && <button type="button" className="secondary" onClick={addTrain}>Add a third train</button>}
+          {trains.length > 1 && <button type="button" className="secondary" onClick={removeTrain}>Remove last train</button>}
           {demo && <button type="button" className="link" onClick={example}>Use the simulated trip</button>}
         </div>
       </form>
       {error && <p className="error" role="alert">{error}</p>}
-      {found && choice && (
+      {found && selection && (
         <div className="result" ref={result} tabIndex={-1} aria-label="Your trip">
           <div className="stops-form">
             <label>You get on at
-              <select value={choice.boardSeq} onChange={e => setChoice({ ...choice, boardSeq: Number(e.target.value) })}>
-                {boardable(found[0].run).filter(c => !at || c.seq < at.exitSeq)
-                  .map(c => <option key={c.seq} value={c.seq}>{label(found[0], c.seq, 'departure')}</option>)}
+              <select value={selection.boardSeq} onChange={e => setSelection({ ...selection, boardSeq: Number(e.target.value) })}>
+                {boardable(found[0]!.run)
+                  .filter(c => {
+                    if (found.length === 1) return c.seq < selection.exitSeq
+                    const at = interchanges(found[0]!.run, found[1]!.run).find(x => x.station === selection.changes[0])
+                    return !at || c.seq < at.exitSeq
+                  })
+                  .map(c => <option key={c.seq} value={c.seq}>{label(found[0]!, c.seq, 'departure')}</option>)}
               </select>
             </label>
-            <label>You change at
-              <select value={choice.change} onChange={e => {
-                const next = all.find(x => x.station === e.target.value)!
-                const from = boardable(found[0].run).filter(c => c.seq < next.exitSeq)
-                const to = leavable(found[1].run).filter(c => c.seq > next.boardSeq)
-                setChoice({
-                  change: next.station,
-                  boardSeq: from.some(c => c.seq === choice.boardSeq) ? choice.boardSeq : from[0]!.seq,
-                  exitSeq: to.some(c => c.seq === choice.exitSeq) ? choice.exitSeq : to.at(-1)!.seq,
-                })
-              }}>
-                {all.map(x => <option key={x.station} value={x.station}>{label(found[0], x.exitSeq, 'arrival')}</option>)}
-              </select>
-            </label>
+            {selection.changes.map((chg, i) => {
+              const all = interchanges(found[i]!.run, found[i + 1]!.run)
+              return (
+                <label key={i}>{selection.changes.length === 1 ? 'You change at' : 'Change ' + (i + 1) + ' at'}
+                  <select value={chg} onChange={e => {
+                    const nextCode = e.target.value
+                    const nextChange = all.find(x => x.station === nextCode)!
+                    const updated = [...selection.changes]
+                    updated[i] = nextCode
+                    let nextBoard = selection.boardSeq
+                    let nextExit = selection.exitSeq
+                    if (i === 0) {
+                      const from = boardable(found[0]!.run).filter(c => c.seq < nextChange.exitSeq)
+                      if (!from.some(c => c.seq === nextBoard)) nextBoard = from[0]!.seq
+                    }
+                    if (i === selection.changes.length - 1) {
+                      const to = leavable(found.at(-1)!.run).filter(c => c.seq > nextChange.boardSeq)
+                      if (!to.some(c => c.seq === nextExit)) nextExit = to.at(-1)!.seq
+                    }
+                    setSelection({ boardSeq: nextBoard, changes: updated, exitSeq: nextExit })
+                  }}>
+                    {all.map(x => <option key={x.station} value={x.station}>{label(found[i]!, x.exitSeq, 'arrival')}</option>)}
+                  </select>
+                </label>
+              )
+            })}
             <label>You get off at
-              <select value={choice.exitSeq} onChange={e => setChoice({ ...choice, exitSeq: Number(e.target.value) })}>
-                {leavable(found[1].run).filter(c => !at || c.seq > at.boardSeq)
-                  .map(c => <option key={c.seq} value={c.seq}>{label(found[1], c.seq, 'arrival')}</option>)}
+              <select value={selection.exitSeq} onChange={e => setSelection({ ...selection, exitSeq: Number(e.target.value) })}>
+                {leavable(found.at(-1)!.run)
+                  .filter(c => {
+                    if (found.length === 1) return c.seq > selection.boardSeq
+                    const at = interchanges(found.at(-2)!.run, found.at(-1)!.run).find(x => x.station === selection.changes.at(-1))
+                    return !at || c.seq > at.boardSeq
+                  })
+                  .map(c => <option key={c.seq} value={c.seq}>{label(found.at(-1)!, c.seq, 'arrival')}</option>)}
               </select>
             </label>
           </div>
-          {ready
-            ? (
-              <div className={busy === 'plan' ? 'updating' : ''}>
+          {hasBaseline && plan?.baseline ? (
+            <div className={busy === 'plan' ? 'updating' : ''}>
+              {hasChanges ? (
                 <VerdictPanel view={plan} shown={verdict(plan)} profile={profile} asOf={'Checked at ' + clock(plan.now)} />
-                <Stepper value={extra} onChange={setExtra} disabled={busy === 'follow'} />
-                <div className="actions">
-                  <button type="button" className="primary" disabled={busy !== null || impossible} onClick={follow}>
-                    {busy === 'follow' ? 'Starting' : 'Follow this trip'}
-                  </button>
-                  <p className="hint">{impossible ? 'This change can\'t be made, so there is nothing to follow.' : 'We\'ll warn you on this page while it stays open.'}</p>
+              ) : (
+                <section className="verdict safe" aria-label="Direct journey">
+                  <div className="verdict-text">
+                    <h1>No changes on this trip</h1>
+                    <p className="detail">Direct train {found[0]!.run.name}. No transfer catch score applies.</p>
+                  </div>
+                </section>
+              )}
+              {hasChanges && (
+                <div className="buffer-box">
+                  <Stepper value={extra} onChange={setExtra} disabled={busy === 'follow'} />
+                  <ReserveStepper value={reserve} onChange={setReserve} disabled={busy === 'follow'} />
                 </div>
+              )}
+              <RouteDetail journey={plan.baseline} view={plan} profile={profile} title="Journey breakdown" />
+              <div className="actions">
+                <button type="button" className="primary" disabled={busy !== null || impossible} onClick={follow}>
+                  {busy === 'follow' ? 'Starting' : hasActiveWatch ? 'Replace & follow this trip' : 'Follow this trip'}
+                </button>
+                <p className="hint">{impossible ? 'This change can\'t be made, so there is nothing to follow.' : 'We\'ll warn you on this page while it stays open.'}</p>
               </div>
-            )
-            : busy === 'plan' && <p className="note" role="status">Checking your change</p>}
+            </div>
+          ) : busy === 'plan' && <p className="note" role="status">Checking your change</p>}
         </div>
       )}
-    </main>
+    </>
   )
+
+  return embedded ? <div className="setup">{body}</div> : <main className="setup">{body}</main>
 }

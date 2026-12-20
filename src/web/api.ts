@@ -59,8 +59,15 @@ export function explain(error: unknown) {
   if (!(error instanceof Failure)) return 'Something went wrong on this page. Reload and try again.'
   switch (error.code) {
     case 'OFFLINE': return 'Can\'t reach Fog Mode. Check your connection and try again.'
-    case 'LIMIT': return 'Railway lookups are used up for now. Try again ' + (error.retryAfterSec === null ? 'later.'
-      : error.retryAfterSec <= 60 ? 'in a minute.' : 'in ' + Math.ceil(error.retryAfterSec / 60) + ' minutes.')
+    case 'LIMIT': {
+      const sec = error.retryAfterSec
+      const wait = sec === null ? 'later.'
+        : sec <= 60 ? 'in a minute.'
+          : sec < 3600 ? 'in ' + Math.ceil(sec / 60) + ' minutes.'
+            : sec < 86_400 ? (() => { const h = Math.ceil(sec / 3600); return 'in ' + h + (h === 1 ? ' hour.' : ' hours.') })()
+              : (() => { const d = Math.ceil(sec / 86_400); return 'in ' + d + (d === 1 ? ' day.' : ' days.') })()
+      return 'Railway lookups are used up for now. Try again ' + wait
+    }
     case 'UNAVAILABLE': return 'The railway feed isn\'t answering. Try again in a minute.'
     case 'CONFLICT': return 'This trip changed somewhere else. We\'ve loaded the latest. Try again.'
     case 'MISSING': return 'We couldn\'t find that. Check the train numbers and dates.'
