@@ -71,7 +71,9 @@ export function explain(error: unknown) {
     case 'UNAVAILABLE': return 'The railway feed isn\'t answering. Try again in a minute.'
     case 'CONFLICT': return 'This trip changed somewhere else. We\'ve loaded the latest. Try again.'
     case 'MISSING': return 'We couldn\'t find that. Check the train numbers and dates.'
-    case 'INVALID': return 'Something in the form isn\'t right. Check the numbers and dates.'
+    case 'INVALID': return error.field === 'cursor'
+      ? 'This search expired or the filters changed. Restart the search to load fresh results.'
+      : 'Something in the form isn\'t right. Check the numbers and dates.'
     case 'INFEASIBLE': return error.message || 'These trains don\'t connect.'
     default: return 'Fog Mode hit a problem. Try again.'
   }

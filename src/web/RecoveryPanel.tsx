@@ -203,6 +203,8 @@ export function RecoveryPanel({ watch, offline, onReplace, replaceBusy, onClose 
                   journey={chosen}
                   view={result}
                   profile={watch.profile}
+                  classCode={watch.classCode}
+                  quota={watch.quota}
                   title="Selected alternative"
                   isAdditionalFare
                   actionLabel="Replace & follow this option"

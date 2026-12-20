@@ -439,18 +439,132 @@ export function journeyChain(j: Journey, view: Pick<Result, 'runs'>) {
   return parts.join(' ─── ')
 }
 
+export const TRAVEL_CLASSES = [
+  { code: 'SL', label: 'Sleeper (SL)' },
+  { code: '3A', label: 'AC 3 Tier (3A)' },
+  { code: '2A', label: 'AC 2 Tier (2A)' },
+  { code: '1A', label: 'AC First Class (1A)' },
+  { code: 'CC', label: 'AC Chair Car (CC)' },
+  { code: '2S', label: 'Second Sitting (2S)' },
+  { code: '3E', label: 'AC 3 Economy (3E)' },
+  { code: 'EC', label: 'Executive Chair Car (EC)' },
+] as const
+
+export const TRAVEL_QUOTAS = [
+  { code: 'GN', label: 'General (GN)' },
+  { code: 'TQ', label: 'Tatkal (TQ)' },
+] as const
+
+export type MaxChanges = 0 | 1 | 2 | 3
+export type LocalSort = 'arrival' | 'cost' | 'reliability' | 'switches' | 'duration'
+
+export const legSignature = (legs: readonly Journey['legs'][number][]) =>
+  legs.map(l => l.runId + ':' + l.boardSeq + '-' + l.exitSeq).join('|')
+
+export function mergeResults(prev: Result, next: Result): Result {
+  const seenJourneys = new Set(prev.options.map(j => legSignature(j.legs)))
+  const added = next.options.filter(j => {
+    const key = legSignature(j.legs)
+    if (seenJourneys.has(key)) return false
+    seenJourneys.add(key)
+    return true
+  })
+  const runMap = new Map(prev.runs.map(r => [r.id, r]))
+  for (const r of next.runs) runMap.set(r.id, r)
+  const stationMap = new Map(prev.stations.map(s => [s.code, s]))
+  for (const s of next.stations) stationMap.set(s.code, s)
+  const warnings = [...new Set([...prev.warnings, ...next.warnings])]
+  const merged: Result = {
+    now: next.now,
+    source: next.source,
+    version: next.version,
+    stations: [...stationMap.values()],
+    runs: [...runMap.values()],
+    baseline: next.baseline ?? prev.baseline,
+    options: [...prev.options, ...added],
+    next: next.next,
+    truncated: prev.truncated || next.truncated,
+    warnings,
+    ...(next.nextCursor ? { nextCursor: next.nextCursor } : {}),
+  }
+  return merged
+}
+
+const bandOrder: Record<Band, number> = { safe: 0, watch: 1, unknown: 2, high: 3, missed: 4 }
+const journeyRisk = (j: Journey) => j.worst === null ? -1 : bandOrder[j.worst]
+const minConservative = (j: Journey) =>
+  j.changes.length === 0 ? Infinity : Math.min(...j.changes.map(c => c.conservativeMin ?? -Infinity))
+
+export function sortJourneys(options: readonly Journey[], mode: LocalSort): Journey[] {
+  return [...options].sort((a, b) => {
+    const arrivalDiff = Date.parse(a.arrive) - Date.parse(b.arrive)
+    const switchDiff = a.legs.length - b.legs.length
+    const sigDiff = legSignature(a.legs).localeCompare(legSignature(b.legs))
+    if (mode === 'cost') {
+      const diff = (a.totalPaise ?? Infinity) - (b.totalPaise ?? Infinity)
+      if (diff !== 0) return diff
+    } else if (mode === 'reliability') {
+      const diff = journeyRisk(a) - journeyRisk(b)
+      if (diff !== 0) return diff
+      const marginDiff = minConservative(b) - minConservative(a)
+      if (marginDiff !== 0) return marginDiff
+    } else if (mode === 'switches') {
+      if (switchDiff !== 0) return switchDiff
+    } else if (mode === 'duration') {
+      if (a.elapsedMin !== b.elapsedMin) return a.elapsedMin - b.elapsedMin
+    }
+    return arrivalDiff || switchDiff || sigDiff
+  })
+}
+
 export function optionHighlights(options: readonly Journey[]) {
-  if (!options.length) return { fastest: -1, fewestChanges: -1 }
+  if (!options.length) return { fastest: -1, fewestChanges: -1, shortest: -1, cheapest: -1 }
   let fastest = 0
   let fewestChanges = 0
-  for (let i = 1; i < options.length; i++) {
+  let shortest = 0
+  let cheapest = -1
+  for (let i = 0; i < options.length; i++) {
     const curr = options[i]!
     if (Date.parse(curr.arrive) < Date.parse(options[fastest]!.arrive)) fastest = i
     if (curr.legs.length < options[fewestChanges]!.legs.length ||
       (curr.legs.length === options[fewestChanges]!.legs.length &&
         Date.parse(curr.arrive) < Date.parse(options[fewestChanges]!.arrive))) fewestChanges = i
+    if (curr.elapsedMin < options[shortest]!.elapsedMin ||
+      (curr.elapsedMin === options[shortest]!.elapsedMin &&
+        Date.parse(curr.arrive) < Date.parse(options[shortest]!.arrive))) shortest = i
+    if (curr.totalPaise !== null && (cheapest < 0 || curr.totalPaise < options[cheapest]!.totalPaise!)) cheapest = i
   }
-  return { fastest, fewestChanges }
+  return { fastest, fewestChanges, shortest, cheapest }
+}
+
+export function matchLegQuote(journey: Journey, leg: Journey['legs'][number], classCode?: string, quota?: string) {
+  return journey.quotes.find(q =>
+    q.leg.runId === leg.runId &&
+    q.leg.boardSeq === leg.boardSeq &&
+    q.leg.exitSeq === leg.exitSeq &&
+    (!classCode || q.classCode === classCode) &&
+    (!quota || q.quota === quota)) ??
+    journey.quotes.find(q =>
+      q.leg.runId === leg.runId &&
+      q.leg.boardSeq === leg.boardSeq &&
+      q.leg.exitSeq === leg.exitSeq) ?? null
+}
+
+const availabilityLabels: Record<Journey['quotes'][number]['availability'], string> = {
+  unknown: 'Availability not confirmed',
+  listed: 'Listed (not confirmed)',
+  unavailable: 'Marked unavailable',
+}
+export const availabilityText = (a: Journey['quotes'][number]['availability']) => availabilityLabels[a]
+
+export function formatEstimatedFare(paise: number | null) {
+  if (paise === null) return 'Est. fare unknown'
+  return 'Est. ' + formatPaise(paise)
+}
+
+export function dateTimeIst(iso: string, refIso?: string) {
+  if (!refIso || day(iso) === day(refIso)) return clock(iso) + ', ' + dayText(day(iso))
+  return clock(iso) + ', ' + dayText(day(iso))
 }
 
 export interface SearchDraft { from: Station | null, to: Station | null, day: string }

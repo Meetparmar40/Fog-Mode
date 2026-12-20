@@ -4,7 +4,8 @@ import { explain, Failure } from './api.ts'
 import { call, commandIds, demo } from './client.ts'
 import { RouteDetail } from './RouteDetail.tsx'
 import {
-  bestInterchange, boardable, changes, clock, clockFrom, dayText, interchanges, leavable, legField, station, todayIst, verdict,
+  bestInterchange, boardable, changes, clock, clockFrom, day, dayText, interchanges, leavable, legField,
+  station, todayIst, TRAVEL_CLASSES, TRAVEL_QUOTAS, verdict,
 } from './view.ts'
 import { ReserveStepper, Stepper, VerdictPanel } from './Verdict.tsx'
 
@@ -15,9 +16,8 @@ interface Selection {
   changes: string[]
   exitSeq: number
 }
-const base = { classCode: 'SL', quota: 'GN' }
 const idOf = (t: Train) => t.number + '@' + t.date
-const names = ['First train', 'Second train', 'Third train']
+const names = ['First train', 'Second train', 'Third train', 'Fourth train']
 
 function buildDefaultSelection(runs: Found[]): Selection | null {
   if (runs.length === 1) {
@@ -73,6 +73,8 @@ export function Setup({ onFollow, notice, embedded = false, hasActiveWatch = fal
     const date = demo ? '2026-12-20' : todayIst()
     return [{ number: '', date }, { number: '', date }]
   })
+  const [classCode, setClassCode] = useState('SL')
+  const [quota, setQuota] = useState('GN')
   const [found, setFound] = useState<Found[] | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
   const [extra, setExtra] = useState(0)
@@ -87,7 +89,7 @@ export function Setup({ onFollow, notice, embedded = false, hasActiveWatch = fal
 
   const legs = found && selection ? resolveLegs(found, selection) : null
   const profile = { extraMin: extra, reserveMin: reserve }
-  const request = legs ? JSON.stringify({ ...base, legs, profile }) : null
+  const request = legs ? JSON.stringify({ classCode, quota, legs, profile }) : null
 
   const missing = (t: Train) => 'No train ' + t.number + ' found starting on ' + dayText(t.date) + '. Check the number and date.'
   function fail(reason: unknown) {
@@ -123,8 +125,10 @@ export function Setup({ onFollow, notice, embedded = false, hasActiveWatch = fal
   }
 
   function addTrain() {
-    if (trains.length >= 3) return
-    const date = trains.at(-1)?.date ?? todayIst()
+    if (trains.length >= 4) return
+    const prevRun = found?.at(-1)?.run
+    const lastArrival = prevRun?.calls.at(-1)?.arrival?.scheduled
+    const date = lastArrival ? day(lastArrival) : trains.at(-1)?.date ?? todayIst()
     setTrains(old => [...old, { number: '', date }])
     setFields(old => [...old, null])
     resetComputed()
@@ -173,7 +177,7 @@ export function Setup({ onFollow, notice, embedded = false, hasActiveWatch = fal
     if (!legs || busy) return
     setBusy('follow'); setError(null)
     const body = {
-      ...base, legs, profile, preferences: {
+      classCode, quota, legs, profile, preferences: {
         enabled: [...Kind.options], minimum: 'warning' as const, email: false, quietStart: 0, quietEnd: 0, criticalBypass: false,
       },
     }
@@ -204,7 +208,7 @@ export function Setup({ onFollow, notice, embedded = false, hasActiveWatch = fal
       {!embedded && (
         <div className="intro">
           <h1>Will you make your change?</h1>
-          <p>Enter one to three trains on your trip. We'll check every connection and watch for delays and backup options.</p>
+          <p>Enter one to four trains on your trip. We'll check every connection and watch for delays and backup options.</p>
         </div>
       )}
       {notice && <p className="note" role="status">{notice}</p>}
@@ -227,10 +231,26 @@ export function Setup({ onFollow, notice, embedded = false, hasActiveWatch = fal
             </fieldset>
           ))}
         </div>
+        <div className="manual-prefs">
+          <label>Travel class
+            <select value={classCode} onChange={e => { setClassCode(e.target.value); setPlan(null) }}>
+              {TRAVEL_CLASSES.map(c => <option key={c.code} value={c.code}>{c.label}</option>)}
+            </select>
+          </label>
+          <label>Quota
+            <select value={quota} onChange={e => { setQuota(e.target.value); setPlan(null) }}>
+              {TRAVEL_QUOTAS.map(q => <option key={q.code} value={q.code}>{q.label}</option>)}
+            </select>
+          </label>
+        </div>
         <p className="hint">For a train already running overnight, use the date it left its originating station (often yesterday for a post-midnight boarding).</p>
         <div className="actions">
           <button className={found ? 'secondary' : 'primary'} disabled={busy === 'find'}>{busy === 'find' ? 'Finding trains' : 'Find these trains'}</button>
-          {trains.length < 3 && <button type="button" className="secondary" onClick={addTrain}>Add a third train</button>}
+          {trains.length < 4 && (
+            <button type="button" className="secondary" onClick={addTrain}>
+              {trains.length === 2 ? 'Add a third train' : trains.length === 3 ? 'Add a fourth train' : 'Add another train'}
+            </button>
+          )}
           {trains.length > 1 && <button type="button" className="secondary" onClick={removeTrain}>Remove last train</button>}
           {demo && <button type="button" className="link" onClick={example}>Use the simulated trip</button>}
         </div>
@@ -306,7 +326,7 @@ export function Setup({ onFollow, notice, embedded = false, hasActiveWatch = fal
                   <ReserveStepper value={reserve} onChange={setReserve} disabled={busy === 'follow'} />
                 </div>
               )}
-              <RouteDetail journey={plan.baseline} view={plan} profile={profile} title="Journey breakdown" />
+              <RouteDetail journey={plan.baseline} view={plan} profile={profile} classCode={classCode} quota={quota} title="Journey breakdown" />
               <div className="actions">
                 <button type="button" className="primary" disabled={busy !== null || impossible} onClick={follow}>
                   {busy === 'follow' ? 'Starting' : hasActiveWatch ? 'Replace & follow this trip' : 'Follow this trip'}

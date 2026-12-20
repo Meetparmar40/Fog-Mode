@@ -122,6 +122,30 @@ button:disabled { cursor: not-allowed; }
 .mmt-fields {
   display: grid; gap: .625rem; align-items: stretch;
 }
+.mmt-subfields {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .625rem;
+}
+.manual-prefs {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem;
+  margin-top: 1rem;
+}
+.mmt-date { font-size: .75rem; color: var(--quiet); font-weight: 600; }
+.mmt-date.overnight { color: var(--link); }
+.pagination-bar { display: flex; justify-content: center; padding-block: .5rem 1rem; }
+.mmt-more-btn { min-width: 15rem; font-weight: 700; }
+.more-error { display: grid; gap: .5rem; }
+.change-times { font-size: .875rem; color: var(--ink); }
+.leg-fare { margin-top: .125rem; }
+.switches-summary {
+  background: #fff; border: 1px solid var(--line); border-radius: .75rem; padding: 1rem;
+  margin-top: 1.25rem; display: grid; gap: .625rem;
+}
+.switches-list { display: grid; gap: .5rem; }
+.switch-summary-row {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem;
+  padding-block: .375rem; border-bottom: 1px solid #e6edf3; font-size: .9375rem;
+}
+.switch-summary-row:last-child { border-bottom: 0; padding-bottom: 0; }
 .mmt-field {
   background: #f9fbfd; border: 1px solid #9cb0c1; border-radius: .625rem;
   padding: .5rem .75rem; display: flex; flex-direction: column; justify-content: center; min-width: 0;

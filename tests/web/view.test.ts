@@ -3,11 +3,11 @@ import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { Watch, type Notice } from '../../contracts/index.ts'
 import {
-  arrivalChange, bestInterchange, boardable, changeCountText, changes, clock, clockFrom, clue, dayOffsetText,
-  degraded, deliveryText, duration, facts, focus, formatPaise, formatProbability, groupNotices, interchanges,
-  istDateTimeParts, itineraryCard, journeyChain, kindLabel, leavable, legField, message, minuteOf, optionHighlights,
-  parseIstDateTime, pendingReview, platformBasisText, reportAgeText, runElapsedMin, settingsText,
-  signedMinutes, sortMeta, sourceLabel, standing, stationLabel, strip, timeOf, timetableOnly, unreadCount, unseen,
+  arrivalChange, availabilityText, bestInterchange, boardable, changeCountText, changes, clock, clockFrom, clue, dayOffsetText,
+  degraded, deliveryText, duration, facts, focus, formatEstimatedFare, formatPaise, formatProbability, groupNotices, interchanges,
+  istDateTimeParts, itineraryCard, journeyChain, kindLabel, leavable, legField, legSignature, matchLegQuote, mergeResults, message,
+  minuteOf, optionHighlights, parseIstDateTime, pendingReview, platformBasisText, reportAgeText, runElapsedMin, settingsText,
+  signedMinutes, sortJourneys, sortMeta, sourceLabel, standing, stationLabel, strip, timeOf, timetableOnly, unreadCount, unseen,
   validateSearch, verdict, worstFirst,
 } from '../../src/web/view.ts'
 import { createRuntime, MemoryStore } from '../../src/runtime/index.ts'
@@ -320,7 +320,7 @@ test('F1 F3 route search validation, fare coverage and option highlights', () =>
   const base = at(0).view.baseline!
   const faster = { ...base, arrive: '2026-12-20T12:10:00+05:30', legs: [...base.legs, base.legs[0]!] }
   const highlights = optionHighlights([base, faster])
-  assert.deepEqual(highlights, { fastest: 1, fewestChanges: 0 })
+  assert.deepEqual(highlights, { fastest: 1, fewestChanges: 0, shortest: 1, cheapest: -1 })
   assert.match(journeyChain(base, at(0).view), /SNW ─── KPJ · 35 min ─── MDV/)
 })
 
@@ -374,4 +374,61 @@ test('MakeMyTrip-style itineraryCard and sortMeta summarize routes accurately', 
   })
   const priced = { ...base, totalPaise: 45000 }
   assert.equal(sortMeta([base, priced], view.now).cheapest, 'from ₹450')
+})
+
+test('pagination merge, deduplication, 5-way sorting, quotes and 3-switch journeys', () => {
+  const view = at(0).view
+  const base = view.baseline!
+  const leg0 = base.legs[0]!
+  const leg1 = base.legs[1]!
+  const pricedSlow = {
+    ...base,
+    legs: [leg0, { ...leg1, runId: '90005@2026-12-20' }],
+    arrive: '2026-12-20T14:00:00+05:30',
+    elapsedMin: 300,
+    totalPaise: 32000,
+    quotes: [{
+      leg: leg0, classCode: '3A', quota: 'TQ', paise: 18000,
+      availability: 'listed' as const, checkedAt: view.now, expiresAt: '2026-12-20T12:00:00+05:30',
+    }],
+  }
+  const directShort = {
+    ...base,
+    legs: [leg0],
+    changes: [],
+    worst: null,
+    arrive: '2026-12-20T13:00:00+05:30',
+    elapsedMin: 120,
+    totalPaise: 50000,
+  }
+  const threeSwitches = {
+    ...base,
+    legs: [leg0, leg1, { ...leg0, runId: '90003@2026-12-20' }, { ...leg1, runId: '90004@2026-12-20' }],
+    changes: [base.changes[0]!, base.changes[0]!, base.changes[0]!],
+    arrive: '2026-12-20T18:00:00+05:30',
+    elapsedMin: 540,
+    totalPaise: null,
+  }
+  const merged = mergeResults(
+    { ...view, options: [base, pricedSlow], nextCursor: '00000000-0000-4000-8000-000000000001' },
+    { ...view, options: [base, directShort, threeSwitches], warnings: ['Extra warning'] },
+  )
+  // Duplicate leg signature is removed; new options append cleanly; cursor clears when absent.
+  assert.equal(merged.options.length, 4)
+  assert.equal(merged.nextCursor, undefined)
+  assert.ok(merged.warnings.includes('Extra warning'))
+  assert.equal(legSignature(merged.options[3]!.legs).split('|').length, 4)
+  assert.equal(formatEstimatedFare(null), 'Est. fare unknown')
+  assert.equal(formatEstimatedFare(32000), 'Est. ₹320')
+  assert.equal(availabilityText('listed'), 'Listed (not confirmed)')
+  assert.equal(matchLegQuote(pricedSlow, leg0, '3A', 'TQ')?.paise, 18000)
+  assert.equal(matchLegQuote(pricedSlow, leg1, '3A', 'TQ'), null)
+  // 5-way local sorting across loaded results.
+  const list = [pricedSlow, threeSwitches, directShort]
+  assert.equal(sortJourneys(list, 'arrival')[0]!.elapsedMin, 120)
+  assert.equal(sortJourneys(list, 'cost')[0]!.totalPaise, 32000)
+  assert.equal(sortJourneys(list, 'cost')[2]!.totalPaise, null)
+  assert.equal(sortJourneys(list, 'reliability')[0]!.worst, null)
+  assert.equal(sortJourneys(list, 'switches')[0]!.legs.length, 1)
+  assert.equal(sortJourneys(list, 'duration')[0]!.elapsedMin, 120)
 })

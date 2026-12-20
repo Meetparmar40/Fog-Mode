@@ -1,8 +1,9 @@
 import type { Assessment, Call, Journey, Result, Run, Watch } from '../../contracts/index.ts'
 import { Icon } from './Verdict.tsx'
 import {
-  bandLabels, changeCountText, clock, clockFrom, dayOffsetText, duration, formatPaise, formatProbability,
-  lateness, number, platformBasisText, reportAgeText, runElapsedMin, signedMinutes, sourceLabel, station,
+  availabilityText, bandLabels, changeCountText, clock, clockFrom, day, dayOffsetText, dayText, duration,
+  formatEstimatedFare, formatProbability, lateness, matchLegQuote, number, platformBasisText, reportAgeText,
+  runElapsedMin, signedMinutes, sourceLabel, station,
 } from './view.ts'
 
 function StopRow({ call: c, from, role }: { call: Call, from: string, role: 'board' | 'exit' | null }) {
@@ -18,7 +19,7 @@ function StopRow({ call: c, from, role }: { call: Call, from: string, role: 'boa
         <span className="booked">{clock(t.scheduled)}{offset && <sup className="day-off">{offset}</sup>}</span>
         {basis && (
           <span className={late > 0 ? 'late' : 'punctual'}>
-            {basis} {clock(t.effective)} ({signedMinutes(late)})
+            {basis} {clockFrom(t.effective, t.scheduled)} ({signedMinutes(late)})
           </span>
         )}
       </>
@@ -46,9 +47,10 @@ function StopRow({ call: c, from, role }: { call: Call, from: string, role: 'boa
 }
 
 function ChangeCard({
-  assessment: a, inbound, outbound, exitSeq, boardSeq, view, profile,
+  assessment: a, index, inbound, outbound, exitSeq, boardSeq, view, profile,
 }: {
   assessment: Assessment
+  index: number
   inbound: Run | undefined
   outbound: Run | undefined
   exitSeq: number
@@ -62,12 +64,17 @@ function ChangeCard({
   const boardCall = outbound?.calls.find(c => c.seq === boardSeq)
   const knownWalk = a.requiredMin - profile.extraMin - profile.reserveMin
   const baseWalk = Math.max(0, knownWalk)
+  const arrText = exitCall?.arrival ? clock(exitCall.arrival.effective) + ', ' + dayText(day(exitCall.arrival.effective)) : 'Unknown'
+  const depText = boardCall?.departure ? clock(boardCall.departure.effective) + ', ' + dayText(day(boardCall.departure.effective)) : 'Unknown'
   return (
     <div className={'change-card ' + meta.tone}>
       <div className="change-head">
-        <p className="change-place">Change at <b>{station(view, a.station)}</b> <span className="code">{a.station}</span></p>
+        <p className="change-place">Switch {index + 1} at <b>{station(view, a.station)}</b> <span className="code">{a.station}</span></p>
         <span className={'badge ' + meta.tone}><Icon tone={meta.tone} />{meta.label}</span>
       </div>
+      <p className="change-times">
+        Arrives <b>{arrText}</b> → Departs <b>{depText}</b>
+      </p>
       <dl className="change-grid">
         <div><dt>Wait</dt><dd>{duration(a.gapMin)}</dd></div>
         <div><dt>Required</dt><dd>{a.requiredMin} min</dd></div>
@@ -116,6 +123,8 @@ interface Props {
   journey: Journey
   view: Result
   profile: Watch['profile']
+  classCode?: string
+  quota?: string
   title?: string
   isAdditionalFare?: boolean
   actionLabel?: string
@@ -126,10 +135,10 @@ interface Props {
 }
 
 export function RouteDetail({
-  journey, view, profile, title = 'Journey details', isAdditionalFare = false,
+  journey, view, profile, classCode = 'SL', quota = 'GN', title = 'Journey details', isAdditionalFare = false,
   actionLabel, onAction, actionDisabled = false, busy = false, onClose,
 }: Props) {
-  const fare = isAdditionalFare ? formatPaise(journey.additionalPaise) : formatPaise(journey.totalPaise)
+  const fare = isAdditionalFare ? formatEstimatedFare(journey.additionalPaise) : formatEstimatedFare(journey.totalPaise)
   const impossible = journey.changes.some(c => c.band === 'missed')
   const direct = journey.legs.length === 1
   return (
@@ -138,7 +147,7 @@ export function RouteDetail({
         <div>
           <h2>{title}</h2>
           <p className="detail-times">
-            {clockFrom(journey.depart, view.now)} → {clockFrom(journey.arrive, journey.depart)}
+            {clock(journey.depart)}, {dayText(day(journey.depart))} → {clock(journey.arrive)}, {dayText(day(journey.arrive))}
             {' '}· {duration(journey.elapsedMin)} · {changeCountText(journey.legs.length)}
           </p>
         </div>
@@ -146,7 +155,8 @@ export function RouteDetail({
       </div>
       <div className="detail-meta">
         <span className="meta-chip">{sourceLabel(view.source)}</span>
-        <span className="meta-chip">{isAdditionalFare ? 'Additional fare: ' : ''}{fare}</span>
+        <span className="meta-chip">{isAdditionalFare ? 'Additional ' : ''}{fare}</span>
+        <span className="meta-chip">{classCode} · {quota}</span>
         {direct && <span className="meta-chip">Direct · no catch score</span>}
         <span className="meta-chip">Ticket eligibility unverified</span>
         {journey.deltaMin !== null && (
@@ -168,21 +178,33 @@ export function RouteDetail({
           const elapsed = run ? runElapsedMin(run, leg.boardSeq, leg.exitSeq) : null
           const originDay = run?.calls[0]?.departure?.scheduled ?? journey.depart
           const segmentCalls = run?.calls.filter(c => c.seq >= leg.boardSeq && c.seq <= leg.exitSeq) ?? []
+          const legQuote = matchLegQuote(journey, leg, classCode, quota)
           const change = journey.changes[i]
           const nextLeg = journey.legs[i + 1]
           return (
             <li key={leg.runId + '-' + leg.boardSeq} className="timeline-item">
               <div className="leg-card">
                 <div className="leg-head">
-                  <h3>{number(leg.runId)} {run?.name ?? ''}</h3>
+                  <h3>Leg {i + 1}: {number(leg.runId)} {run?.name ?? ''}</h3>
                   <span className="hint">{run ? reportAgeText(run, view.now) : 'Missing run data'}</span>
                 </div>
                 <p className="leg-span">
                   <b>{board ? station(view, board.station) : '?'}</b> ({board?.station ?? '?'})
-                  {' '}{board?.departure ? clockFrom(board.departure.effective, view.now) : '—'}
+                  {' '}{board?.departure ? clock(board.departure.effective) + ', ' + dayText(day(board.departure.effective)) : '—'}
                   {' '}→ <b>{exit ? station(view, exit.station) : '?'}</b> ({exit?.station ?? '?'})
-                  {' '}{exit?.arrival ? clockFrom(exit.arrival.effective, journey.depart) : '—'}
+                  {' '}{exit?.arrival ? clock(exit.arrival.effective) + ', ' + dayText(day(exit.arrival.effective)) : '—'}
                   {elapsed !== null && ' · ' + duration(elapsed)}
+                </p>
+                <p className="leg-fare hint">
+                  <b>Leg fare:</b>{' '}
+                  {legQuote ? (
+                    <>
+                      {formatEstimatedFare(legQuote.paise)} ({legQuote.classCode} · {legQuote.quota}) · {availabilityText(legQuote.availability)}
+                      {' · checked ' + clockFrom(legQuote.checkedAt, view.now)}
+                    </>
+                  ) : (
+                    'Est. fare unknown (' + classCode + ' · ' + quota + ') · Availability not confirmed'
+                  )}
                 </p>
                 {run && (
                   <details className="calls-disclosure">
@@ -207,6 +229,7 @@ export function RouteDetail({
               </div>
               {change && nextLeg && (
                 <ChangeCard
+                  index={i}
                   assessment={change}
                   inbound={run}
                   outbound={view.runs.find(r => r.id === nextLeg.runId)}
@@ -220,7 +243,7 @@ export function RouteDetail({
           )
         })}
       </ol>
-      <p className="hint">Verify class, quota, ticket status and boarding point with IRCTC or station staff before travelling or changing trains.</p>
+      <p className="hint">Fares are estimates only and never confirm ticket availability. Verify class, quota, ticket status and boarding point with IRCTC or station staff before travelling or changing trains.</p>
       {onAction && actionLabel && (
         <div className="actions">
           <button type="button" className="primary" disabled={busy || actionDisabled || impossible} onClick={onAction}>

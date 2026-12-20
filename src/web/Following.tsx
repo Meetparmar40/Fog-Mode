@@ -5,10 +5,10 @@ import { call, commandIds } from './client.ts'
 import { RecoveryPanel } from './RecoveryPanel.tsx'
 import { RouteDetail } from './RouteDetail.tsx'
 import {
-  arrivalChange, clock, clockFrom, facts, focus, formatProbability, message, number, pendingReview,
-  standing, station, timetableOnly, unseen, verdict, worstFirst,
+  arrivalChange, bandLabels, changes as allChanges, clock, clockFrom, facts, focus, formatProbability, message,
+  number, pendingReview, signedMinutes, standing, station, timetableOnly, unseen, verdict, worstFirst,
 } from './view.ts'
-import { ReserveStepper, Stepper, VerdictPanel } from './Verdict.tsx'
+import { Icon, ReserveStepper, Stepper, VerdictPanel } from './Verdict.tsx'
 import { Settings } from './Settings.tsx'
 import { Stops } from './Stops.tsx'
 
@@ -84,6 +84,7 @@ export function Following({
   const alerts = active ? unseen(watch.inbox, seen, watch.view.runs) : []
   const top = alerts[0]
   const next = active ? view.next : null
+  const changeList = allChanges(view)
   const change = focus(view)
   const prob = change ? formatProbability(change.assessment) : null
   const roomy = !!change && timetableOnly(change) && !shown.foggy && change.assessment.slackMin >= 15
@@ -177,10 +178,32 @@ export function Following({
           {active && change && calm && next && (
             <details className="next"><summary>If things change: train {number(next.legs[0]!.runId)} at {clockFrom(next.depart, view.now)}</summary>{backup}</details>
           )}
+          {changeList.length > 1 && (
+            <section className="switches-summary" aria-label="All connections on this trip">
+              <h2>All connections ({changeList.length})</h2>
+              <ul className="switches-list">
+                {changeList.map((c, i) => {
+                  const meta = bandLabels[c.assessment.band]
+                  return (
+                    <li key={c.subject} className="switch-summary-row">
+                      <span>
+                        <b>Switch {i + 1}:</b> {c.place} ({number(c.inbound.id)} → {number(c.outbound.id)})
+                      </span>
+                      <span className={'badge ' + meta.tone}>
+                        <Icon tone={meta.tone} />
+                        {meta.label}
+                        {c.assessment.band !== 'unknown' && ' · ' + signedMinutes(c.assessment.slackMin)}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          )}
           {view.baseline && (
             <details className="journey-disclosure">
-              <summary>Full journey &amp; change breakdown</summary>
-              <RouteDetail journey={view.baseline} view={view} profile={watch.profile} title="Followed journey" />
+              <summary>Full journey &amp; change breakdown ({watch.classCode} · {watch.quota})</summary>
+              <RouteDetail journey={view.baseline} view={view} profile={watch.profile} classCode={watch.classCode} quota={watch.quota} title="Followed journey" />
             </details>
           )}
         </div>

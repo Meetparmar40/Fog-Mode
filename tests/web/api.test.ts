@@ -69,5 +69,6 @@ test('every failure explains itself without server jargon', () => {
   assert.match(explain(new Failure('LIMIT', '', null, 30)), /in a minute/)
   assert.match(explain(new Failure('LIMIT', '', null, 7200)), /in 2 hours/)
   assert.match(explain(new Failure('LIMIT', '', null, 2670166)), /in 31 days/)
+  assert.match(explain(new Failure('INVALID', 'Cursor expired', 'cursor')), /expired.*Restart/)
   assert.match(explain(TypeError('x is undefined')), /^Something went wrong/)
 })
