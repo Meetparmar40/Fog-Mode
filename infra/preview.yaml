@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private signed access to one self-contained fictional Fog Mode preview
+Parameters:
+  PublicKeyPem:
+    Type: String
+Resources:
+  Site:
+    Type: AWS::S3::Bucket
+    Properties:
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+  ViewerKey:
+    Type: AWS::CloudFront::PublicKey
+    Properties:
+      PublicKeyConfig:
+        Name: !Ref AWS::StackName
+        CallerReference: !Ref AWS::StackId
+        EncodedKey: !Ref PublicKeyPem
+  Viewers:
+    Type: AWS::CloudFront::KeyGroup
+    Properties:
+      KeyGroupConfig:
+        Name: !Ref AWS::StackName
+        Items: [!Ref ViewerKey]
+  OriginControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Ref AWS::StackName
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  Preview:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        PriceClass: PriceClass_100
+        DefaultRootObject: index.html
+        Origins:
+          - Id: PrivateSite
+            DomainName: !GetAtt Site.RegionalDomainName
+            OriginAccessControlId: !GetAtt OriginControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        DefaultCacheBehavior:
+          TargetOriginId: PrivateSite
+          ViewerProtocolPolicy: https-only
+          TrustedKeyGroups: [!Ref Viewers]
+          ForwardedValues:
+            QueryString: false
+          MinTTL: 0
+          DefaultTTL: 0
+          MaxTTL: 0
+          Compress: true
+  SitePolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Site
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${Site.Arn}/index.html'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Preview}'
+Outputs:
+  Bucket:
+    Value: !Ref Site
+  Host:
+    Value: !GetAtt Preview.DomainName
+  KeyId:
+    Value: !Ref ViewerKey

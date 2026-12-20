@@ -1,0 +1,242 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fog Mode private sandbox for fictional watches and inbox events
+
+Parameters:
+  RehearsalStart:
+    Type: String
+    Default: ''
+  RehearsalEnd:
+    Type: String
+    Default: ''
+Conditions:
+  Rehearsing: !And
+    - !Not [!Equals [!Ref RehearsalStart, '']]
+    - !Not [!Equals [!Ref RehearsalEnd, '']]
+Globals:
+  Function:
+    Runtime: nodejs24.x
+    CodeUri: ../dist/cloud/
+    MemorySize: 512
+    Environment:
+      Variables:
+        WATCH_TABLE: !Ref WatchTable
+        OWNER_ACCOUNT: !Ref AWS::AccountId
+        REHEARSAL_START: !If [Rehearsing, !Ref RehearsalStart, '']
+
+Resources:
+  WatchTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-data'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+        - AttributeName: dueKind
+          AttributeType: S
+        - AttributeName: dueAt
+          AttributeType: N
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: Due
+          KeySchema:
+            - AttributeName: dueKind
+              KeyType: HASH
+            - AttributeName: dueAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api'
+      RetentionInDays: 3
+
+  WatchLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-watch'
+      RetentionInDays: 3
+
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${AWS::StackName}-alerts'
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      Auth:
+        EnableIamAuthorizer: true
+        DefaultAuthorizer: AWS_IAM
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 5
+        ThrottlingRateLimit: 2
+      CorsConfiguration:
+        AllowOrigins:
+          - http://localhost:5173
+          - http://127.0.0.1:5173
+        AllowMethods: [GET, POST]
+        AllowHeaders: [Content-Type, Authorization, X-Amz-Date, X-Amz-Security-Token, X-Amz-Content-Sha256]
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: SandboxApi
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt ApiLogs.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt WatchTable.Arn
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api'
+      Role: !GetAtt ApiRole.Arn
+      Handler: cloud.apiHandler
+      Timeout: 8
+      Events:
+        stations:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/stations
+            Method: GET
+        run:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/run
+            Method: GET
+        plan:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/plan
+            Method: POST
+        follow:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/follow
+            Method: POST
+        watch:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/watch
+            Method: GET
+        edit:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/edit
+            Method: POST
+  WatchRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: SandboxWatch
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt WatchLogs.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt WatchTable.Arn
+              - Effect: Allow
+                Action: dynamodb:Query
+                Resource: !Sub '${WatchTable.Arn}/index/Due'
+  WatchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-watch'
+      Role: !GetAtt WatchRole.Arn
+      Handler: cloud.watchHandler
+      Timeout: 20
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+        MaximumEventAgeInSeconds: 120
+  TimerGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+  TimerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !GetAtt TimerGroup.Arn
+      Policies:
+        - PolicyName: InvokeWatchOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt WatchFunction.Arn
+  WatchTimer:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      GroupName: !Ref TimerGroup
+      State: !If [Rehearsing, ENABLED, DISABLED]
+      ScheduleExpression: rate(1 minute)
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      StartDate: !If [Rehearsing, !Ref RehearsalStart, !Ref 'AWS::NoValue']
+      EndDate: !If [Rehearsing, !Ref RehearsalEnd, !Ref 'AWS::NoValue']
+      Target:
+        Arn: !GetAtt WatchFunction.Arn
+        RoleArn: !GetAtt TimerRole.Arn
+        Input: '{"time":"<aws.scheduler.scheduled-time>"}'
+        RetryPolicy:
+          MaximumRetryAttempts: 1
+          MaximumEventAgeInSeconds: 120
+
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  ScheduleGroup:
+    Value: !Ref TimerGroup
+  TableName:
+    Value: !Ref WatchTable
+  AlertsArn:
+    Value: !Ref Alerts

@@ -5,7 +5,7 @@ import { call, commandIds, demo, memory } from './client.ts'
 import { Following } from './Following.tsx'
 import { Inbox } from './Inbox.tsx'
 import { Plan, type PlanMode } from './Plan.tsx'
-import { clock, unreadCount } from './view.ts'
+import { clock, message, unreadCount, unseen } from './view.ts'
 
 type Tab = 'plan' | 'following' | 'inbox'
 interface PendingStop { oldId: string, oldRevision: number, newId: string, error: string }
@@ -139,6 +139,15 @@ export function App() {
   const unread = watch && watch.state === 'active' ? unreadCount(watch.inbox, seen, watch.view.runs) : 0
   const hasActiveWatch = !!watch && watch.state === 'active'
 
+  const alerts = watch?.state === 'active' ? unseen(watch.inbox, seen, watch.view.runs) : []
+  const top = alerts[0]
+  function acknowledge() {
+    const latest = watch?.inbox[0]
+    if (!latest) return
+    memory.set('seen', latest.id)
+    setSeen(latest.id)
+  }
+
   return (
     <div className="app-shell">
       <header className="top-strip">
@@ -184,6 +193,13 @@ export function App() {
         </nav>
 
         <div className="content-area">
+          {watch && top && tab !== 'inbox' && (
+            <div className={'banner ' + top.severity} role={top.severity === 'critical' ? 'alert' : 'status'}>
+              <p><b>{clock(top.generatedAt)}</b> {message(top, watch.view).title}</p>
+              <button type="button" onClick={() => navigate('inbox')}>Open inbox</button>
+              <button type="button" onClick={acknowledge}>Got it</button>
+            </div>
+          )}
           {pendingStop && (
             <div className="banner critical" role="alert">
               <p>
@@ -210,11 +226,7 @@ export function App() {
             <Inbox
               watch={watch}
               seen={seen}
-              onMarkAllRead={() => {
-                if (!watch?.inbox[0]) return
-                memory.set('seen', watch.inbox[0].id)
-                setSeen(watch.inbox[0].id)
-              }}
+              onMarkAllRead={acknowledge}
               onOpenAlert={alertId => {
                 setHistoricalId(alertId)
                 navigate('following')
@@ -238,13 +250,11 @@ export function App() {
                 watch={watch}
                 offline={offline}
                 silentMin={silentMin}
-                seen={seen}
                 historicalNoticeId={historicalId}
                 onClearHistorical={() => setHistoricalId(null)}
                 onWatch={accept}
                 onReplace={replaceFromRecovery}
                 replaceBusy={replaceBusy}
-                onSeen={value => { memory.set('seen', value); setSeen(value) }}
                 reload={() => load()}
                 onLeave={() => leave(null)}
               />

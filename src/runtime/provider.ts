@@ -8,7 +8,13 @@ const paths = /^\/v1\/(stations\/search|stations\/[A-Z0-9]{1,6}\/live|fares\/est
 
 // Reserve attempts before I/O, including failures and retries. One ledger per account.
 // Rolling windows avoid guessing the provider's billing anniversary.
-export function providerAccess(key: string, cap: number, file: string, send: Transport = fetch, clock = Date.now) {
+export interface SharedBudget {
+  charge(now: number): Promise<number | null>
+  pause(until: number): Promise<void>
+}
+
+export function providerAccess(key: string, cap: number, file: string, send: Transport = fetch, clock = Date.now,
+  shared?: SharedBudget) {
   if (!key.trim() || /[\r\n]/.test(key)) throw Error('Set FOG_RAILCORE_KEY in the server environment')
   if (!Number.isSafeInteger(cap) || cap < 1 || cap > 400)
     throw Error('Set FOG_MAX_PROVIDER_CALLS to an integer from 1 to 400')
@@ -70,6 +76,13 @@ export function providerAccess(key: string, cap: number, file: string, send: Tra
     if (url.origin !== origin || !paths.test(url.pathname) || url.username || url.password ||
       (init.method && init.method !== 'GET')) throw new Fault('INVALID','Invalid railway request')
     if (!charge()) throw unavailable()
+    if (shared) {
+      const until = await shared.charge(clock())
+      if (until !== null) {
+        pause(until)
+        throw unavailable()
+      }
+    }
     const response = await send(url,{
       method: 'GET', signal: init.signal ?? AbortSignal.timeout(8000), redirect: 'error',
       headers: { 'X-RailCore-Key': key.trim(), Accept: 'application/json' },
@@ -90,6 +103,10 @@ export function providerAccess(key: string, cap: number, file: string, send: Tra
       if (!Number.isFinite(rem) || rem > Math.floor(Number(limit ?? 0)*0.2)) continue
       const reset = Number(header('X-RailCore-'+prefix+'-Reset'))*1000
       pause(reset > now ? reset : now + width)
+    }
+    if (shared) {
+      const until = Number(db.prepare('SELECT until_ms FROM pause WHERE id=1').get()?.until_ms ?? 0)
+      if (unauthorized || until > now) await shared.pause(unauthorized ? now + day : until)
     }
     return response
   }
