@@ -107,6 +107,8 @@ test('F1 F2 F3 default Plan screen searches stations, compares options and looks
   await page.see('2 routes loaded')
   await page.see('Non-stop · No changes')
   await page.see('Est. fare unknown')
+  // Both departures fit in one page of the complete fictional snapshot.
+  assert.equal(await page.run('document.querySelector(".warn-chip")'), null)
   await page.see('Earliest arrival')
   await page.see('Cheapest known')
   await page.see('Most reliable')
@@ -193,6 +195,21 @@ test('F2 F6 F7 the whole incident, from form to all-clear, at phone and desktop 
   assert.equal(await page.run('document.querySelectorAll(".inbox li").length'),
     await page.run('new Set([...document.querySelectorAll(".inbox li")].map(e => e.innerText)).size'))
   assert.deepEqual(page.problems, [])
+})
+
+test('F6 alerts remain visible while planning and link to the inbox', async t => {
+  const { page, replay } = await site(t)
+  await follow(page)
+  await page.click('Plan')
+  await replay.advance()
+  await replay.advance()
+  await page.see('Open inbox')
+  assert.equal(await page.run('document.querySelectorAll(".banner").length'), 1)
+  await page.click('Open inbox')
+  await page.see('Mark all read')
+  await page.click('Mark all read')
+  await page.click('Plan')
+  assert.equal(await page.run('document.querySelector(".banner")'), null)
 })
 
 test('F6 banners appear once, stay dismissed after a reload, and the trip is restored', async t => {

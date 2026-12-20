@@ -8,6 +8,13 @@
 }
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; }
+.personal { min-height: 100dvh; display: grid; place-items: center; padding: 1rem; background: var(--ink); }
+.personal-card { display: grid; gap: 1rem; max-width: 28rem; padding: clamp(1.25rem, 5vw, 2.5rem); background: white; border-top: .5rem solid var(--board); border-radius: 1rem; }
+.personal-card form { display: grid; gap: 1rem; }
+.personal-card a { color: var(--link); }
+.personal-strip { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; justify-content: center; padding: .5rem 1rem; background: var(--ink); color: white; }
+.personal-strip button { color: var(--ink); background: white; }
+.content-area > .banner { margin-inline: 0; }
 h1, h2, h3, p, ul, ol, dialog, fieldset, dl, dt, dd { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 h2 { font-size: 1.25rem; line-height: 1.75rem; }

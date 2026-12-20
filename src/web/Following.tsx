@@ -6,7 +6,7 @@ import { RecoveryPanel } from './RecoveryPanel.tsx'
 import { RouteDetail } from './RouteDetail.tsx'
 import {
   arrivalChange, bandLabels, changes as allChanges, clock, clockFrom, facts, focus, formatProbability, message,
-  number, pendingReview, signedMinutes, standing, station, timetableOnly, unseen, verdict, worstFirst,
+  number, pendingReview, signedMinutes, standing, station, timetableOnly, verdict, worstFirst,
 } from './view.ts'
 import { Icon, ReserveStepper, Stepper, VerdictPanel } from './Verdict.tsx'
 import { Settings } from './Settings.tsx'
@@ -16,10 +16,8 @@ interface Props {
   watch: Watch
   offline: boolean
   silentMin: number
-  seen: string | null
   historicalNoticeId?: string | null
   onClearHistorical?: () => void
-  onSeen: (id: string) => void
   onWatch: (watch: Watch) => void
   onReplace: (journey: Journey) => Promise<void>
   replaceBusy: boolean
@@ -29,8 +27,8 @@ interface Props {
 const severity = { critical: 'Critical', warning: 'Warning', info: 'Update' }
 
 export function Following({
-  watch, offline, silentMin, seen, historicalNoticeId, onClearHistorical,
-  onSeen, onWatch, onReplace, replaceBusy, reload, onLeave,
+  watch, offline, silentMin, historicalNoticeId, onClearHistorical,
+  onWatch, onReplace, replaceBusy, reload, onLeave,
 }: Props) {
   const [extra, setExtra] = useState(watch.profile.extraMin)
   const [reserve, setReserve] = useState(watch.profile.reserveMin)
@@ -81,8 +79,6 @@ export function Following({
   const view = preview ?? watch.view
   const pending = !preview && pendingReview(watch.view)
   const shown = verdict(view, { inbox: watch.inbox, state: watch.state, silentMin })
-  const alerts = active ? unseen(watch.inbox, seen, watch.view.runs) : []
-  const top = alerts[0]
   const next = active ? view.next : null
   const changeList = allChanges(view)
   const change = focus(view)
@@ -113,12 +109,6 @@ export function Following({
 
   return (
     <main className="following">
-      {top && (
-        <div className={'banner ' + top.severity} role={top.severity === 'critical' ? 'alert' : 'status'}>
-          <p><b>{clock(top.generatedAt)}</b> {message(top, watch.view).title}{alerts.length > 1 && <span className="more">{alerts.length - 1 === 1 ? '1 more alert' : alerts.length - 1 + ' more alerts'} below</span>}</p>
-          <button type="button" onClick={() => onSeen(watch.inbox[0]!.id)}>Got it</button>
-        </div>
-      )}
       {historical && (
         <div className="note historical-note" role="status">
           <p>Opened from alert at <b>{clock(historical.generatedAt)}</b>: {message(historical, watch.view).title}. Showing latest trip state below.</p>

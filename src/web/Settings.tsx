@@ -50,10 +50,10 @@ export function Settings({ preferences: saved, busy, onSave }: Props) {
           </div>
           <label className="tick"><input type="checkbox" checked={bypass} onChange={e => setBypass(e.target.checked)} />Still interrupt me for critical alerts</label>
         </>}
-        <label className="tick">
+        {!import.meta.env.VITE_PERSONAL_CLIENT && <label className="tick">
           <input type="checkbox" checked={email} onChange={e => setEmail(e.target.checked)} />
           Opt-in email summary (simulated unless test inbox is configured)
-        </label>
+        </label>}
         <details className="kinds-disclosure">
           <summary>Choose alert types ({enabled.length} of {Kind.options.length} enabled)</summary>
           <div className="kinds-grid">

@@ -1,17 +1,25 @@
 import { createClient } from './api.ts'
+import { session } from './session.ts'
 
-export const call = createClient()
+const origin = import.meta.env.VITE_PERSONAL_API
+export const call = origin ? createClient(async (path, init) => {
+  const headers = new Headers(init.headers)
+  headers.set('Authorization', 'Bearer ' + session.token)
+  const reply = await fetch(origin + path, { ...init, headers, redirect: 'error', cache: 'no-store' })
+  if (reply.status === 401) location.reload()
+  return reply
+}) : createClient()
 export const demo = import.meta.env.VITE_DEMO === '1'
 
 // Storage can be blocked in private windows. The page still works, it just forgets on reload.
 export const memory = {
   get(key: string) {
-    try { return localStorage.getItem('fog.' + key) } catch { return null }
+    try { return localStorage.getItem(session.storagePrefix + key) } catch { return null }
   },
   set(key: string, value: string | null) {
     try {
-      if (value === null) localStorage.removeItem('fog.' + key)
-      else localStorage.setItem('fog.' + key, value)
+      if (value === null) localStorage.removeItem(session.storagePrefix + key)
+      else localStorage.setItem(session.storagePrefix + key, value)
     } catch { /* nothing to keep */ }
   },
 }

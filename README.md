@@ -2,7 +2,7 @@
 
 A Winter Hacks project for Indian Railways connections. When reports go quiet, show the time left to change, what is uncertain and the next service worth checking.
 
-**Working local prototype.** The rail, planner, runtime and web modules run together on a simulated trip. Live RailCore data is opt-in, see [the runtime guide](src/runtime/README.md). The same trip runs on local AWS Lambda containers and DynamoDB Local, see [infra](infra/README.md). Nothing is deployed, and no credentials or passenger data are included.
+**Working local prototype.** The rail, planner, runtime and web modules run together on a simulated trip. Live RailCore data is opt-in, see [the runtime guide](src/runtime/README.md). The same trip runs on local AWS Lambda containers and DynamoDB Local, see [infra](infra/README.md). No credentials or passenger data are included.
 
 ## Quick start
 
@@ -16,6 +16,8 @@ npm run demo
 ~~~
 
 Open http://127.0.0.1:5173, choose "Use the simulated trip", find the trains and follow the trip. Then press Enter in the terminal to move the clock. Trains and places are invented, and no key or account is needed.
+
+The [private AWS sandbox](infra/README.md#private-aws-sandbox) also runs the interactive passenger app. With the AWS CLI signed in, run `npm run sandbox:open` and open http://127.0.0.1:5187/. It loads the current private S3 build and calls the signed sandbox API. The separate `npm run demo` workflow remains offline.
 
 **[Full setup guide](docs/00-setup.md)**: Windows and macOS steps, the AWS demo, real trains with a RailCore key, tests and common problems.
 
